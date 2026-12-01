@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Banknote,
   Building2,
+  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -59,6 +60,108 @@ const EXPENSE_CATEGORIES = [
 ]
 
 const POPULAR_BANKS = ["BDO", "BPI", "Metrobank", "UnionBank", "RCBC", "Security Bank", "GCash Enterprise", "Maya Business", "Other Bank"]
+
+const PERIOD_OPTIONS = [
+  ["TODAY", "Today"],
+  ["YESTERDAY", "Yesterday"],
+  ["THIS_WEEK", "1 Week"],
+  ["THIS_MONTH", "1 Month"],
+  ["THIS_YEAR", "1 Year"],
+  ["ALL", "All"],
+  ["CUSTOM", "Custom Range"],
+]
+
+function getPeriodDateBounds(period, customFrom, customTo) {
+  const now = new Date()
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0)
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+
+  if (period === "TODAY") {
+    return {
+      startDate: startOfToday.toISOString(),
+      endDate: endOfToday.toISOString(),
+      startMs: startOfToday.getTime(),
+      endMs: endOfToday.getTime(),
+      label: "Today",
+    }
+  }
+  if (period === "YESTERDAY") {
+    const startOfYesterday = new Date(startOfToday)
+    startOfYesterday.setDate(startOfYesterday.getDate() - 1)
+    const endOfYesterday = new Date(endOfToday)
+    endOfYesterday.setDate(endOfYesterday.getDate() - 1)
+    return {
+      startDate: startOfYesterday.toISOString(),
+      endDate: endOfYesterday.toISOString(),
+      startMs: startOfYesterday.getTime(),
+      endMs: endOfYesterday.getTime(),
+      label: "Yesterday",
+    }
+  }
+  if (period === "THIS_WEEK") {
+    const startOfWeek = new Date(startOfToday)
+    startOfWeek.setDate(startOfWeek.getDate() - 6)
+    return {
+      startDate: startOfWeek.toISOString(),
+      endDate: endOfToday.toISOString(),
+      startMs: startOfWeek.getTime(),
+      endMs: endOfToday.getTime(),
+      label: "1 Week",
+    }
+  }
+  if (period === "THIS_MONTH") {
+    const startOfMonth = new Date(startOfToday)
+    startOfMonth.setDate(startOfMonth.getDate() - 29)
+    return {
+      startDate: startOfMonth.toISOString(),
+      endDate: endOfToday.toISOString(),
+      startMs: startOfMonth.getTime(),
+      endMs: endOfToday.getTime(),
+      label: "1 Month",
+    }
+  }
+  if (period === "THIS_YEAR") {
+    const startOfYear = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0)
+    return {
+      startDate: startOfYear.toISOString(),
+      endDate: endOfToday.toISOString(),
+      startMs: startOfYear.getTime(),
+      endMs: endOfToday.getTime(),
+      label: "1 Year",
+    }
+  }
+  if (period === "CUSTOM") {
+    let startDate
+    let endDate
+    let startMs = null
+    let endMs = null
+    if (customFrom) {
+      const from = new Date(`${customFrom}T00:00:00`)
+      if (!Number.isNaN(from.getTime())) {
+        startDate = from.toISOString()
+        startMs = from.getTime()
+      }
+    }
+    if (customTo) {
+      const to = new Date(`${customTo}T23:59:59.999`)
+      if (!Number.isNaN(to.getTime())) {
+        endDate = to.toISOString()
+        endMs = to.getTime()
+      }
+    }
+    const rangeLabel =
+      customFrom && customTo
+        ? `${customFrom} to ${customTo}`
+        : customFrom
+          ? `From ${customFrom}`
+          : customTo
+            ? `Up to ${customTo}`
+            : "Custom Range"
+    return { startDate, endDate, startMs, endMs, label: rangeLabel }
+  }
+
+  return { startDate: undefined, endDate: undefined, startMs: null, endMs: null, label: "All Time" }
+}
 
 function money(value) {
   return `₱${Number(value || 0).toLocaleString("en-PH", {
@@ -119,6 +222,7 @@ export default function CashBoxesPage({
   const [selectedBoxId, setSelectedBoxId] = useState("")
   const [transactions, setTransactions] = useState([])
   const [transactionMeta, setTransactionMeta] = useState({})
+  const [transactionSummary, setTransactionSummary] = useState(null)
   const [handovers, setHandovers] = useState([])
   const [handoverMeta, setHandoverMeta] = useState({})
   const [staff, setStaff] = useState([])
@@ -127,6 +231,9 @@ export default function CashBoxesPage({
 
   const [pageMode, setPageMode] = useState("operations") // "operations" | "reports"
   const [tab, setTab] = useState("all") // "all" | "expenses" | "cashless" | "handovers"
+  const [dateFilterPeriod, setDateFilterPeriod] = useState("TODAY")
+  const [customDateFrom, setCustomDateFrom] = useState("")
+  const [customDateTo, setCustomDateTo] = useState("")
   const [transactionPage, setTransactionPage] = useState(1)
   const [handoverPage, setHandoverPage] = useState(1)
   const [transactionSearch, setTransactionSearch] = useState("")
@@ -178,6 +285,11 @@ export default function CashBoxesPage({
     remarks: "",
   })
 
+  const dateBounds = useMemo(
+    () => getPeriodDateBounds(dateFilterPeriod, customDateFrom, customDateTo),
+    [dateFilterPeriod, customDateFrom, customDateTo],
+  )
+
   const selectedBox = useMemo(
     () => boxes.find((box) => box.id === selectedBoxId) || boxes[0] || null,
     [boxes, selectedBoxId],
@@ -195,30 +307,36 @@ export default function CashBoxesPage({
     if (!selectedBoxId) {
       setTransactions([])
       setTransactionMeta({})
+      setTransactionSummary(null)
       return
     }
     const response = await getCashTransactions(selectedBoxId, {
       ...(transactionSearch.trim() ? { search: transactionSearch.trim() } : {}),
       ...(transactionType ? { type: transactionType } : {}),
+      ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
+      ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
       page: transactionPage,
       limit: 30,
     })
     const result = response?.data || {}
     setTransactions(result.data || [])
     setTransactionMeta(result.meta || {})
-  }, [selectedBoxId, transactionPage, transactionSearch, transactionType])
+    setTransactionSummary(result.summary || null)
+  }, [selectedBoxId, transactionPage, transactionSearch, transactionType, dateBounds.startDate, dateBounds.endDate])
 
   const loadHandovers = useCallback(async () => {
     const response = await getCashHandovers({
       ...(branchId ? { branchId } : {}),
       ...(selectedBoxId ? { cashBoxId: selectedBoxId } : {}),
       ...(handoverStatus ? { status: handoverStatus } : {}),
+      ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
+      ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
       page: handoverPage,
       limit: 20,
     })
     setHandovers(Array.isArray(response?.data) ? response.data : [])
     setHandoverMeta(response?.meta || {})
-  }, [branchId, handoverPage, handoverStatus, selectedBoxId])
+  }, [branchId, handoverPage, handoverStatus, selectedBoxId, dateBounds.startDate, dateBounds.endDate])
 
   const loadStaff = useCallback(async () => {
     if (!isCashManager) return
@@ -231,8 +349,18 @@ export default function CashBoxesPage({
     if (!branchId) return
     try {
       const [salesRes, serviceRes] = await Promise.all([
-        getSales({ branchId, limit: 100 }),
-        getServiceJobs({ branchId, limit: 100 }),
+        getSales({
+          branchId,
+          ...(dateBounds.startDate ? { startDate: dateBounds.startDate } : {}),
+          ...(dateBounds.endDate ? { endDate: dateBounds.endDate } : {}),
+          limit: 100,
+        }),
+        getServiceJobs({
+          branchId,
+          ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
+          ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
+          limit: 100,
+        }),
       ])
       const salesList = salesRes?.data?.sales || salesRes?.data || []
       const serviceList = serviceRes?.data || []
@@ -241,7 +369,7 @@ export default function CashBoxesPage({
     } catch {
       // ignore
     }
-  }, [branchId])
+  }, [branchId, dateBounds.startDate, dateBounds.endDate])
 
   const refresh = useCallback(async () => {
     setIsLoading(true)
@@ -263,7 +391,7 @@ export default function CashBoxesPage({
   useEffect(() => {
     const timer = window.setTimeout(async () => {
       try {
-        if (tab === "all" || tab === "expenses") await loadTransactions()
+        await loadTransactions()
         if (tab === "handovers") await loadHandovers()
       } catch (error) {
         setMessage(apiError(error, "Could not load cash history."))
@@ -286,6 +414,8 @@ export default function CashBoxesPage({
             ...(branchId ? { branchId } : {}),
             ...(selectedBoxId ? { cashBoxId: selectedBoxId } : {}),
             ...(handoverStatus ? { status: handoverStatus } : {}),
+            ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
+            ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
             page: currPage,
             limit: 100,
           })
@@ -297,6 +427,7 @@ export default function CashBoxesPage({
 
         const activeFilters = [
           { label: "Active View", value: "Cash Handovers / Custody" },
+          { label: "Period", value: dateBounds.label },
           { label: "Cash Box", value: selectedBox?.name || selectedBoxId || "All" },
         ]
         if (handoverStatus) activeFilters.push({ label: "Status", value: formatStatus(handoverStatus) })
@@ -350,6 +481,8 @@ export default function CashBoxesPage({
           const response = await getCashTransactions(selectedBoxId, {
             ...(transactionSearch.trim() ? { search: transactionSearch.trim() } : {}),
             ...(effectiveType ? { type: effectiveType } : {}),
+            ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
+            ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
             page: currPage,
             limit: 100,
           })
@@ -361,6 +494,7 @@ export default function CashBoxesPage({
         } while (currPage <= totalPages && currPage <= 50)
 
         const activeFilters = [
+          { label: "Period", value: dateBounds.label },
           { label: "Cash Box", value: selectedBox?.name || selectedBoxId || "All" },
         ]
         if (tab === "expenses") activeFilters.push({ label: "View Mode", value: "Store Expenses" })
@@ -432,6 +566,17 @@ export default function CashBoxesPage({
   // Calculate Cash Flow Pillars
   const cashPillar = useMemo(() => {
     const currentBalance = Number(selectedBox?.currentBalance || 0)
+
+    if (transactionSummary) {
+      return {
+        currentBalance,
+        totalInflow: Number(transactionSummary.totalInflow || 0),
+        totalOutflow: Number(transactionSummary.totalOutflow || 0),
+        totalExpenses: Number(transactionSummary.totalExpenses || 0),
+        totalDepositedBank: Number(transactionSummary.totalDepositedBank || 0),
+      }
+    }
+
     let totalInflow = 0
     let totalOutflow = 0
     let totalExpenses = 0
@@ -460,7 +605,7 @@ export default function CashBoxesPage({
       totalExpenses,
       totalDepositedBank,
     }
-  }, [selectedBox, transactions])
+  }, [selectedBox, transactions, transactionSummary])
 
   const cashlessPillar = useMemo(() => {
     let gcashTotal = 0
@@ -468,10 +613,22 @@ export default function CashBoxesPage({
     let cardArTotal = 0
     const digitalTransactions = []
 
+    const isInPeriod = (dateVal) => {
+      if (dateBounds.startMs === null && dateBounds.endMs === null) return true
+      if (!dateVal) return false
+      const ts = new Date(dateVal).getTime()
+      if (Number.isNaN(ts)) return false
+      if (dateBounds.startMs !== null && ts < dateBounds.startMs) return false
+      if (dateBounds.endMs !== null && ts > dateBounds.endMs) return false
+      return true
+    }
+
     // Sales payments
     salesRecords.forEach((sale) => {
       if (sale.status === "COMPLETED") {
         (sale.payments || []).forEach((p) => {
+          const payDate = p.paidAt || sale.saleDate
+          if (!isInPeriod(payDate)) return
           const amt = Number(p.amount || 0)
           const method = p.paymentMethod?.toUpperCase()
           if (method === "GCASH" || method === "MAYA") {
@@ -484,7 +641,7 @@ export default function CashBoxesPage({
               customerName: sale.customer?.fullName || "Walk-in",
               amount: amt,
               refNo: p.referenceNo || p.remarks || "—",
-              date: p.paidAt || sale.saleDate,
+              date: payDate,
             })
           } else if (method === "BANK_TRANSFER") {
             bankTransferTotal += amt
@@ -496,7 +653,7 @@ export default function CashBoxesPage({
               customerName: sale.customer?.fullName || "Walk-in",
               amount: amt,
               refNo: p.referenceNo || p.remarks || "—",
-              date: p.paidAt || sale.saleDate,
+              date: payDate,
             })
           } else if (method && method !== "CASH") {
             cardArTotal += amt
@@ -508,7 +665,7 @@ export default function CashBoxesPage({
               customerName: sale.customer?.fullName || "Walk-in",
               amount: amt,
               refNo: p.referenceNo || p.remarks || "—",
-              date: p.paidAt || sale.saleDate,
+              date: payDate,
             })
           }
         })
@@ -518,6 +675,8 @@ export default function CashBoxesPage({
     // Service payments
     serviceRecords.forEach((job) => {
       (job.payments || []).forEach((p) => {
+        const payDate = p.createdAt || job.receivedAt
+        if (!isInPeriod(payDate)) return
         const amt = Number(p.amount || 0)
         const method = p.paymentMethod?.toUpperCase()
         if (method === "GCASH" || method === "MAYA") {
@@ -530,7 +689,7 @@ export default function CashBoxesPage({
             customerName: job.customer?.fullName || job.customerNameSnapshot || "Walk-in",
             amount: amt,
             refNo: p.referenceNo || p.remarks || "—",
-            date: p.createdAt || job.receivedAt,
+            date: payDate,
           })
         } else if (method === "BANK_TRANSFER") {
           bankTransferTotal += amt
@@ -542,7 +701,7 @@ export default function CashBoxesPage({
             customerName: job.customer?.fullName || job.customerNameSnapshot || "Walk-in",
             amount: amt,
             refNo: p.referenceNo || p.remarks || "—",
-            date: p.createdAt || job.receivedAt,
+            date: payDate,
           })
         } else if (method && method !== "CASH") {
           cardArTotal += amt
@@ -554,7 +713,7 @@ export default function CashBoxesPage({
             customerName: job.customer?.fullName || job.customerNameSnapshot || "Walk-in",
             amount: amt,
             refNo: p.referenceNo || p.remarks || "—",
-            date: p.createdAt || job.receivedAt,
+            date: payDate,
           })
         }
       })
@@ -569,9 +728,12 @@ export default function CashBoxesPage({
       totalCashless,
       digitalTransactions,
     }
-  }, [salesRecords, serviceRecords])
+  }, [salesRecords, serviceRecords, dateBounds.startMs, dateBounds.endMs])
 
-  const totalBothInflow = cashPillar.currentBalance + cashlessPillar.totalCashless
+  const totalBothInflow =
+    dateFilterPeriod === "ALL"
+      ? cashPillar.currentBalance + cashlessPillar.totalCashless
+      : cashPillar.totalInflow + cashlessPillar.totalCashless
 
   // Filtered Expense Transactions
   const expenseTransactions = useMemo(() => {
@@ -954,6 +1116,93 @@ export default function CashBoxesPage({
         />
       ) : (
         <>
+          {/* PERIOD FILTER BAR (Matches POS Sales Period Switcher) */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+                  Period:
+                </span>
+
+                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                  {PERIOD_OPTIONS.map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        setDateFilterPeriod(val)
+                        setTransactionPage(1)
+                        setHandoverPage(1)
+                      }}
+                      className={`rounded-lg px-3 py-1.5 transition text-xs cursor-pointer ${
+                        dateFilterPeriod === val
+                          ? "bg-white text-slate-900 shadow-2xs font-black"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <span className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-bold text-slate-700">
+                  {dateBounds.label} · {transactionMeta?.total ?? transactions.length} Movement{(transactionMeta?.total ?? transactions.length) === 1 ? "" : "s"}
+                </span>
+              </div>
+            </div>
+
+            {dateFilterPeriod === "CUSTOM" && (
+              <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 p-2.5">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1">
+                  <Calendar size={13} className="text-[var(--color-maroon)]" /> Select Dates:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-400">From</span>
+                  <input
+                    type="date"
+                    value={customDateFrom}
+                    onChange={(e) => {
+                      setCustomDateFrom(e.target.value)
+                      setTransactionPage(1)
+                      setHandoverPage(1)
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none focus:border-[var(--color-maroon)] shadow-2xs cursor-pointer"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-400">To</span>
+                  <input
+                    type="date"
+                    value={customDateTo}
+                    onChange={(e) => {
+                      setCustomDateTo(e.target.value)
+                      setTransactionPage(1)
+                      setHandoverPage(1)
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none focus:border-[var(--color-maroon)] shadow-2xs cursor-pointer"
+                  />
+                </div>
+                {(customDateFrom || customDateTo) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomDateFrom("")
+                      setCustomDateTo("")
+                      setTransactionPage(1)
+                      setHandoverPage(1)
+                    }}
+                    className="rounded-lg bg-white border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-700 transition cursor-pointer"
+                    title="Clear custom dates"
+                  >
+                    Clear Dates
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+
           {/* THE 3 CLEAN PILLARS OF CASH FLOW */}
           <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {/* PILLAR 1: TOTAL PHYSICAL CASH IN DRAWER */}
@@ -1080,7 +1329,9 @@ export default function CashBoxesPage({
                   {money(totalBothInflow)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  Combined drawer cash + verified digital receipts
+                  {dateFilterPeriod === "ALL"
+                    ? "Combined drawer cash + verified digital receipts"
+                    : `Combined cash inflow + digital receipts (${dateBounds.label})`}
                 </p>
               </div>
 
