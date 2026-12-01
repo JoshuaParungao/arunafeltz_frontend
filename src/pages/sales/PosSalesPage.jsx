@@ -1053,6 +1053,87 @@ function getReturnedLineAmount(sale, saleItemId) {
   )
 }
 
+function getSaleRefundBreakdown(sale) {
+  const isFullyRefunded = sale?.status === "REFUNDED"
+  const completedReturns = (sale?.returnRequests || []).filter(
+    (request) => !request?.status || request.status === "COMPLETED",
+  )
+  const returnedQtyByItemId = new Map()
+  const returnedAmtByItemId = new Map()
+  let recordedRefundTotal = 0
+  let refundCash = 0
+  let refundGcash = 0
+  let refundBankTransfer = 0
+  let refundCard = 0
+
+  completedReturns.forEach((request) => {
+    const reqAmount = Number(request.totalRefundAmount || 0)
+    recordedRefundTotal += reqAmount
+    const method = String(request.refundMethod || "").toUpperCase()
+    if (method === "CASH") refundCash += reqAmount
+    else if (method === "GCASH") refundGcash += reqAmount
+    else if (method === "BANK_TRANSFER") refundBankTransfer += reqAmount
+    else if (method === "CARD") refundCard += reqAmount
+
+    ;(request.items || []).forEach((returnItem) => {
+      if (!returnItem.saleItemId) return
+      returnedQtyByItemId.set(
+        returnItem.saleItemId,
+        (returnedQtyByItemId.get(returnItem.saleItemId) || 0) + Number(returnItem.quantity || 0),
+      )
+      returnedAmtByItemId.set(
+        returnItem.saleItemId,
+        (returnedAmtByItemId.get(returnItem.saleItemId) || 0) + Number(returnItem.lineRefundAmount || 0),
+      )
+    })
+  })
+
+  const fallbackFullTotal = Number(
+    sale?.creditAccount?.regularPriceTotalAmount || sale?.grandTotal || 0,
+  )
+  const totalRefundAmount =
+    isFullyRefunded && recordedRefundTotal <= 0 ? fallbackFullTotal : recordedRefundTotal
+
+  return {
+    isFullyRefunded,
+    totalRefundAmount,
+    returnedQtyByItemId,
+    returnedAmtByItemId,
+    refundCash,
+    refundGcash,
+    refundBankTransfer,
+    refundCard,
+    refundOnline: refundGcash + refundBankTransfer + refundCard,
+  }
+}
+
+function getNetLineMetrics(line, refundInfo) {
+  const origQty = Number(line?.quantity || 1)
+  const returnedQty = Math.min(
+    Math.max(refundInfo?.returnedQtyByItemId?.get(line?.id) || 0, 0),
+    origQty,
+  )
+  const netQty = Math.max(origQty - returnedQty, 0)
+  const origLineTotal = Number(line?.lineTotal || (Number(line?.unitPrice || 0) * origQty) || 0)
+  const returnedAmt = refundInfo?.returnedAmtByItemId?.get(line?.id) || 0
+  const netLineTotal =
+    netQty <= 0 && returnedQty > 0
+      ? 0
+      : returnedAmt > 0
+        ? Math.max(origLineTotal - returnedAmt, 0)
+        : origQty > 0
+          ? (origLineTotal * netQty) / origQty
+          : 0
+
+  return {
+    origQty,
+    returnedQty,
+    netQty,
+    origLineTotal,
+    netLineTotal,
+  }
+}
+
 function StatusBadge({ status }) {
   const normalized = String(status || "UNKNOWN").toUpperCase()
 
@@ -4432,13 +4513,17 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     let matchingReceiptsCount = 0
 
     sales.forEach((sale) => {
-      if (sale.status === "CANCELLED") return
+      if (sale.status === "CANCELLED" || sale.status === "REFUNDED") return
+      const refundInfo = getSaleRefundBreakdown(sale)
       let saleHasMatchingTier = false
 
       ;(sale.items || []).forEach((item) => {
+        const { netQty, netLineTotal, returnedQty } = getNetLineMetrics(item, refundInfo)
+        if (netQty <= 0 && returnedQty > 0) return
+
         const itemTier = Number(item.priceTier || 1)
-        const qty = Number(item.quantity || 1)
-        const lineTot = Number(item.lineTotal || (Number(item.unitPrice || 0) * qty) || 0)
+        const qty = netQty
+        const lineTot = netLineTotal
 
         if (selectedPriceTiers.length > 0) {
           if (selectedPriceTiers.includes(itemTier)) {
@@ -6581,6 +6666,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
       // Helper function to calculate effective computed total per receipt
       const getSaleReceiptComputed = (sale) => {
+        const refundInfo = getSaleRefundBreakdown(sale)
         const cr = sale.creditAccount
         const cashTotal = Number(
           cr?.cashPromoTotalAmount ||
@@ -6604,12 +6690,25 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                 : Math.round((cashTotal / basis) * 100) / 100)
             : (savedRegular > 0 ? savedRegular : Number(sale.grandTotal || 0))
 
+        if (refundInfo.isFullyRefunded) {
+          return {
+            effectiveTotal,
+            computedReceiptTotal: 0,
+            saleMarkupTotal: 0,
+            saleInterest: 0,
+            effectiveBal: 0,
+            refundedAmount: refundInfo.totalRefundAmount,
+          }
+        }
+
         const saleMarkupTotal = (sale.items || []).reduce((sum, it) => {
+          const { netQty, returnedQty } = getNetLineMetrics(it, refundInfo)
+          if (netQty <= 0 && returnedQty > 0) return sum
           const markupPct = Number(it.markupPercent || 0)
           const baseUnit = Number(it.baseUnitPriceSnapshot || 0)
           const unitPrice = Number(it.unitPrice || 0)
           const unitCost = Number(it.operationalUnitCostSnapshot || it.acquisitionUnitCostSnapshot || 0)
-          const qty = Number(it.quantity || 1)
+          const qty = netQty
           let lineMarkup = 0
           if (markupPct > 0 && baseUnit > 0) lineMarkup = Math.max(unitPrice - baseUnit, 0) * qty
           else if (markupPct > 0 && unitPrice > 0) lineMarkup = Math.max(unitPrice - (unitPrice / (1 + markupPct / 100)), 0) * qty
@@ -6620,7 +6719,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
         const saleInterest = cr ? Math.max(effectiveTotal - cashTotal, 0) : 0
 
-        let computedReceiptTotal = effectiveTotal
+        let computedReceiptTotal = Math.max(effectiveTotal - refundInfo.totalRefundAmount, 0)
         if (!totalComputation.markup && saleMarkupTotal > 0) {
           computedReceiptTotal = Math.max(computedReceiptTotal - saleMarkupTotal, 0)
         }
@@ -6643,6 +6742,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           saleMarkupTotal,
           saleInterest,
           effectiveBal,
+          refundedAmount: refundInfo.totalRefundAmount,
         }
       }
 
@@ -6692,6 +6792,9 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           ["Total Computation Settings", compSummary],
           ["Total Matching Sales Receipts", displayedSales.length],
           ["Computed Total Gross Sales (Filter Applied)", detailedMetrics.computedGrandTotal],
+          ...(detailedMetrics.totalRefundedAmount > 0
+            ? [["Total Refunded (Excluded)", detailedMetrics.totalRefundedAmount]]
+            : []),
           ["Raw Total Gross Sales (Unfiltered)", detailedMetrics.kabuuangSale],
           ["Items Gross Sales (Effective)", detailedMetrics.effectiveItemsRevenue],
           ["Service Parts Gross (Effective)", detailedMetrics.effectivePartsRevenue],
@@ -6822,6 +6925,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       const compSummary = `Mark-up: ${totalComputation.markup ? "Included" : "Excluded"}, Interest: ${totalComputation.interest ? "Included" : "Excluded"}`
 
       const getSaleReceiptComputed = (sale) => {
+        const refundInfo = getSaleRefundBreakdown(sale)
         const cr = sale.creditAccount
         const cashTotal = Number(
           cr?.cashPromoTotalAmount ||
@@ -6845,12 +6949,25 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                 : Math.round((cashTotal / basis) * 100) / 100)
             : (savedRegular > 0 ? savedRegular : Number(sale.grandTotal || 0))
 
+        if (refundInfo.isFullyRefunded) {
+          return {
+            effectiveTotal,
+            computedReceiptTotal: 0,
+            saleMarkupTotal: 0,
+            saleInterest: 0,
+            effectiveBal: 0,
+            refundedAmount: refundInfo.totalRefundAmount,
+          }
+        }
+
         const saleMarkupTotal = (sale.items || []).reduce((sum, it) => {
+          const { netQty, returnedQty } = getNetLineMetrics(it, refundInfo)
+          if (netQty <= 0 && returnedQty > 0) return sum
           const markupPct = Number(it.markupPercent || 0)
           const baseUnit = Number(it.baseUnitPriceSnapshot || 0)
           const unitPrice = Number(it.unitPrice || 0)
           const unitCost = Number(it.operationalUnitCostSnapshot || it.acquisitionUnitCostSnapshot || 0)
-          const qty = Number(it.quantity || 1)
+          const qty = netQty
           let lineMarkup = 0
           if (markupPct > 0 && baseUnit > 0) lineMarkup = Math.max(unitPrice - baseUnit, 0) * qty
           else if (markupPct > 0 && unitPrice > 0) lineMarkup = Math.max(unitPrice - (unitPrice / (1 + markupPct / 100)), 0) * qty
@@ -6861,7 +6978,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
         const saleInterest = cr ? Math.max(effectiveTotal - cashTotal, 0) : 0
 
-        let computedReceiptTotal = effectiveTotal
+        let computedReceiptTotal = Math.max(effectiveTotal - refundInfo.totalRefundAmount, 0)
         if (!totalComputation.markup && saleMarkupTotal > 0) {
           computedReceiptTotal = Math.max(computedReceiptTotal - saleMarkupTotal, 0)
         }
@@ -6884,6 +7001,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           saleMarkupTotal,
           saleInterest,
           effectiveBal,
+          refundedAmount: refundInfo.totalRefundAmount,
         }
       }
 
@@ -6921,6 +7039,9 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ],
         totals: [
           ["Computed Total Gross Sales", `₱${formatMoney(detailedMetrics.computedGrandTotal)}`],
+          ...(detailedMetrics.totalRefundedAmount > 0
+            ? [["Total Refunded (Excluded)", `₱${formatMoney(detailedMetrics.totalRefundedAmount)}`]]
+            : []),
           ["Raw Total Gross Sales", `₱${formatMoney(detailedMetrics.kabuuangSale)}`],
           ["Items Gross Sales", `₱${formatMoney(detailedMetrics.effectiveItemsRevenue)}`],
           ["Services & Labor Revenue", `₱${formatMoney(detailedMetrics.serviceRevenue)}`],
@@ -7057,6 +7178,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
   const detailedMetrics = useMemo(() => {
     let totalTransactions = 0
     let completedCount = 0
+    let refundedCount = 0
+    let totalRefundedAmount = 0
 
     // Revenue streams
     let itemsRevenue = 0 // Kinita sa items (peripherals, devices)
@@ -7085,7 +7208,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
     // Grand Totals
     let computedGrandTotal = 0
-    let kabuuangSale = 0 // Raw unfiltered gross sales
+    let kabuuangSale = 0 // Raw unfiltered net sales (after refunds)
 
     // Sales Person / Salesman aggregation
     const salesPersonsMap = {}
@@ -7093,10 +7216,21 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     filteredSalesByDate.forEach((sale) => {
       if (sale.status === "CANCELLED") return
 
+      const refundInfo = getSaleRefundBreakdown(sale)
+      if (refundInfo.isFullyRefunded) {
+        totalRefundedAmount += refundInfo.totalRefundAmount
+        refundedCount += 1
+        return
+      }
+      if (refundInfo.totalRefundAmount > 0) {
+        totalRefundedAmount += refundInfo.totalRefundAmount
+        refundedCount += 1
+      }
+
       const rawSaleTotal = sale.creditAccount
         ? Number(sale.creditAccount.regularPriceTotalAmount || sale.grandTotal || 0)
         : Number(sale.grandTotal || 0)
-      kabuuangSale += rawSaleTotal
+      kabuuangSale += Math.max(rawSaleTotal - refundInfo.totalRefundAmount, 0)
 
       // Sales person / agent attribution
       const spId = sale.cashier?.id || sale.cashierId || (sale.cashier?.fullName ? `name-${sale.cashier.fullName}` : "unassigned")
@@ -7113,7 +7247,14 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         }
       }
 
-      // Track Payments (Physical Cash vs Online Real-Time vs AR)
+      // Track Payments (Physical Cash vs Online Real-Time vs AR), deducting any partial refunds by method
+      let salePhysicalCash = 0
+      let saleOnlinePayments = 0
+      let saleGcash = 0
+      let saleMaya = 0
+      let saleBankTransfer = 0
+      let saleCheque = 0
+
       const salePayments = Array.isArray(sale.payments) && sale.payments.length > 0 ? sale.payments : []
       if (salePayments.length > 0) {
         salePayments.forEach((p) => {
@@ -7123,41 +7264,62 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           const rem = String(p.remarks || "").toLowerCase()
 
           if (m === "GCASH" || ref.includes("gcash") || rem.includes("gcash")) {
-            totalOnlinePayments += amt
-            totalGcash += amt
+            saleOnlinePayments += amt
+            saleGcash += amt
           } else if (m === "MAYA" || m === "PAYMAYA" || ref.includes("maya") || rem.includes("maya")) {
-            totalOnlinePayments += amt
-            totalMaya += amt
+            saleOnlinePayments += amt
+            saleMaya += amt
           } else if (m === "BANK_TRANSFER" || ref.includes("bank") || rem.includes("bank") || ref.includes("transfer") || rem.includes("transfer")) {
-            totalOnlinePayments += amt
-            totalBankTransfer += amt
+            saleOnlinePayments += amt
+            saleBankTransfer += amt
           } else if (isOnlinePaymentMethod(m, rem, ref)) {
-            totalOnlinePayments += amt
-            totalBankTransfer += amt
+            saleOnlinePayments += amt
+            saleBankTransfer += amt
           } else if (m === "CASH") {
-            totalPhysicalCash += amt
+            salePhysicalCash += amt
           } else if (m === "CHEQUE") {
-            totalCheque += amt
+            saleCheque += amt
           } else if (m === "CARD") {
-            totalOnlinePayments += amt
+            saleOnlinePayments += amt
           } else {
-            totalPhysicalCash += amt
+            salePhysicalCash += amt
           }
         })
       } else {
         const upfrontPaid = Number(sale.amountPaid || 0)
         if (isOnlineSale(sale)) {
-          totalOnlinePayments += upfrontPaid
+          saleOnlinePayments += upfrontPaid
           const m = String(sale.paymentMethod || "").toUpperCase()
-          if (m.includes("GCASH")) totalGcash += upfrontPaid
-          else if (m.includes("MAYA")) totalMaya += upfrontPaid
-          else totalBankTransfer += upfrontPaid
+          if (m.includes("GCASH")) saleGcash += upfrontPaid
+          else if (m.includes("MAYA")) saleMaya += upfrontPaid
+          else saleBankTransfer += upfrontPaid
         } else if (isChequeSale(sale)) {
-          totalCheque += upfrontPaid
+          saleCheque += upfrontPaid
         } else if (!sale.creditAccount && upfrontPaid > 0) {
-          totalPhysicalCash += upfrontPaid
+          salePhysicalCash += upfrontPaid
         }
       }
+
+      // Deduct completed partial refunds from corresponding payment buckets
+      if (refundInfo.refundCash > 0) {
+        salePhysicalCash = Math.max(salePhysicalCash - refundInfo.refundCash, 0)
+      }
+      if (refundInfo.refundGcash > 0) {
+        saleGcash = Math.max(saleGcash - refundInfo.refundGcash, 0)
+      }
+      if (refundInfo.refundBankTransfer > 0) {
+        saleBankTransfer = Math.max(saleBankTransfer - refundInfo.refundBankTransfer, 0)
+      }
+      if (refundInfo.refundOnline > 0) {
+        saleOnlinePayments = Math.max(saleOnlinePayments - refundInfo.refundOnline, 0)
+      }
+
+      totalPhysicalCash += salePhysicalCash
+      totalOnlinePayments += saleOnlinePayments
+      totalGcash += saleGcash
+      totalMaya += saleMaya
+      totalBankTransfer += saleBankTransfer
+      totalCheque += saleCheque
 
       // Credit Collections
       if (sale.creditAccount) {
@@ -7185,7 +7347,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         totalArBalance += Math.max(remainingAr, 0)
       }
 
-      // Items segregation: Parts vs Items vs Service
+      // Items segregation: Parts vs Items vs Service (net of any returned item quantities)
       const saleServiceCharge = Number(sale.serviceCharge || 0)
       let saleServiceFromItems = 0
       let salePartsFromItems = 0
@@ -7197,8 +7359,11 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
       const items = Array.isArray(sale.items) ? sale.items : []
       items.forEach((line) => {
-        const qty = Number(line.quantity || 1)
-        const lineTotal = Number(line.lineTotal || (Number(line.unitPrice || 0) * qty) || 0)
+        const { netQty, netLineTotal, returnedQty } = getNetLineMetrics(line, refundInfo)
+        if (netQty <= 0 && returnedQty > 0) return
+
+        const qty = netQty
+        const lineTotal = netLineTotal
         const isService = isServiceLine(line)
 
         if (isService) {
@@ -7350,6 +7515,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     return {
       totalTransactions,
       completedCount,
+      refundedCount,
+      totalRefundedAmount,
       itemsRevenue,
       effectiveItemsRevenue: totalComputation.markup ? itemsRevenue : Math.max(itemsRevenue - itemsMarkup, 0),
       itemsCost,
@@ -7431,7 +7598,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
   const itemSalesRows = useMemo(() => {
     const rows = []
     filteredSalesByDate.forEach((sale) => {
-      if (sale.status === "CANCELLED") return
+      if (sale.status === "CANCELLED" || sale.status === "REFUNDED") return
+      const refundInfo = getSaleRefundBreakdown(sale)
 
       const hasCash = hasCashPayment(sale)
       const hasAr = Boolean(sale.creditAccount)
@@ -7452,6 +7620,9 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
       const items = Array.isArray(sale.items) ? sale.items : []
       items.forEach((line) => {
+        const { netQty, netLineTotal, returnedQty } = getNetLineMetrics(line, refundInfo)
+        if (netQty <= 0 && returnedQty > 0) return
+
         const isService = isServiceLaborLine(line)
         const isLabor = isService
         const isPart = isServicePartLine(line)
@@ -7468,9 +7639,9 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           if (!selectedPriceTiers.includes(itemTier)) return
         }
 
-        const qty = Number(line.quantity || 1)
+        const qty = netQty
         const unitPrice = Number(line.unitPrice || 0)
-        const lineTotal = Number(line.lineTotal || (unitPrice * qty) || 0)
+        const lineTotal = netLineTotal
         const baseUnit = Number(line.baseUnitPriceSnapshot || 0)
         const unitCost = Number(line.operationalUnitCostSnapshot || line.acquisitionUnitCostSnapshot || 0)
         const markupPct = Number(line.markupPercent || 0)
@@ -9934,6 +10105,11 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
               <p className="mt-2 font-mono text-2xl font-black text-emerald-950">
                 {formatMoney(detailedMetrics.computedGrandTotal)}
               </p>
+              {detailedMetrics.totalRefundedAmount > 0 ? (
+                <p className="mt-0.5 font-mono text-[10px] font-bold text-rose-700">
+                  Less Refunds: −{formatMoney(detailedMetrics.totalRefundedAmount)} ({detailedMetrics.refundedCount})
+                </p>
+              ) : null}
               <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-emerald-800/90">
                 <span>
                   {totalComputation.markup && totalComputation.interest
@@ -10833,12 +11009,15 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                                   })
                                   .reduce((sum, it) => sum + Number(it.lineTotal || (Number(it.unitPrice || 0) * Number(it.quantity || 1)) || 0), 0) + Number(sale.serviceCharge || 0)
 
+                                const refundInfo = getSaleRefundBreakdown(sale)
                                 const saleMarkupTotal = (sale.items || []).reduce((sum, it) => {
+                                  const { netQty, returnedQty } = getNetLineMetrics(it, refundInfo)
+                                  if (netQty <= 0 && returnedQty > 0) return sum
                                   const markupPct = Number(it.markupPercent || 0)
                                   const baseUnit = Number(it.baseUnitPriceSnapshot || 0)
                                   const unitPrice = Number(it.unitPrice || 0)
                                   const unitCost = Number(it.operationalUnitCostSnapshot || it.acquisitionUnitCostSnapshot || 0)
-                                  const qty = Number(it.quantity || 1)
+                                  const qty = netQty
                                   let lineMarkup = 0
                                   if (markupPct > 0 && baseUnit > 0) lineMarkup = Math.max(unitPrice - baseUnit, 0) * qty
                                   else if (markupPct > 0 && unitPrice > 0) lineMarkup = Math.max(unitPrice - (unitPrice / (1 + markupPct / 100)), 0) * qty
@@ -10850,25 +11029,42 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                                 const saleInterest = cr ? Math.max(effectiveTotal - cashTotal, 0) : 0
 
                                 // Sub Category: If unchecked, automatically exclude from total
-                                let computedReceiptTotal = effectiveTotal
-                                if (!subCategories.markup && saleMarkupTotal > 0) {
+                                let computedReceiptTotal = refundInfo.isFullyRefunded
+                                  ? effectiveTotal
+                                  : Math.max(effectiveTotal - refundInfo.totalRefundAmount, 0)
+                                if (!refundInfo.isFullyRefunded && !subCategories.markup && saleMarkupTotal > 0) {
                                   computedReceiptTotal = Math.max(computedReceiptTotal - saleMarkupTotal, 0)
                                 }
-                                if (!subCategories.interest && saleInterest > 0) {
+                                if (!refundInfo.isFullyRefunded && !subCategories.interest && saleInterest > 0) {
                                   computedReceiptTotal = Math.max(computedReceiptTotal - saleInterest, 0)
                                 }
 
                                 return (
                                   <>
-                                    <p className="font-mono font-bold text-slate-900 text-xs">
+                                    <p
+                                      className={`font-mono font-bold text-xs ${
+                                        refundInfo.isFullyRefunded
+                                          ? "line-through text-slate-400"
+                                          : "text-slate-900"
+                                      }`}
+                                    >
                                       {formatMoney(computedReceiptTotal)}
                                     </p>
                                     <div className="flex flex-col items-end gap-0.5 mt-0.5">
-                                      {!subCategories.markup && saleMarkupTotal > 0 ? (
+                                      {refundInfo.isFullyRefunded ? (
+                                        <span className="font-mono text-[9px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2">
+                                          Refunded (−{formatMoney(refundInfo.totalRefundAmount)})
+                                        </span>
+                                      ) : refundInfo.totalRefundAmount > 0 ? (
+                                        <span className="font-mono text-[9px] font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded px-1 py-0.2">
+                                          Partial Refund (−{formatMoney(refundInfo.totalRefundAmount)})
+                                        </span>
+                                      ) : null}
+                                      {!refundInfo.isFullyRefunded && !subCategories.markup && saleMarkupTotal > 0 ? (
                                         <span className="font-mono text-[9px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2">
                                           Excl. Mark-up (-{formatMoney(saleMarkupTotal)})
                                         </span>
-                                      ) : subCategories.markup && saleMarkupTotal > 0 ? (
+                                      ) : !refundInfo.isFullyRefunded && subCategories.markup && saleMarkupTotal > 0 ? (
                                         <span className="font-mono text-[9px] font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded px-1 py-0.2">
                                           +Mark-up: {formatMoney(saleMarkupTotal)}
                                         </span>
@@ -10975,12 +11171,15 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                         })
                         .reduce((sum, it) => sum + Number(it.lineTotal || (Number(it.unitPrice || 0) * Number(it.quantity || 1)) || 0), 0) + Number(sale.serviceCharge || 0)
 
+                      const refundInfo = getSaleRefundBreakdown(sale)
                       const saleMarkupTotal = (sale.items || []).reduce((sum, it) => {
+                        const { netQty, returnedQty } = getNetLineMetrics(it, refundInfo)
+                        if (netQty <= 0 && returnedQty > 0) return sum
                         const markupPct = Number(it.markupPercent || 0)
                         const baseUnit = Number(it.baseUnitPriceSnapshot || 0)
                         const unitPrice = Number(it.unitPrice || 0)
                         const unitCost = Number(it.operationalUnitCostSnapshot || it.acquisitionUnitCostSnapshot || 0)
-                        const qty = Number(it.quantity || 1)
+                        const qty = netQty
                         let lineMarkup = 0
                         if (markupPct > 0 && baseUnit > 0) lineMarkup = Math.max(unitPrice - baseUnit, 0) * qty
                         else if (markupPct > 0 && unitPrice > 0) lineMarkup = Math.max(unitPrice - (unitPrice / (1 + markupPct / 100)), 0) * qty
@@ -11013,11 +11212,13 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
                       const saleInterest = cr ? Math.max(effectiveTotal - cashTotal, 0) : 0
 
-                      let computedReceiptTotal = effectiveTotal
-                      if (!subCategories.markup && saleMarkupTotal > 0) {
+                      let computedReceiptTotal = refundInfo.isFullyRefunded
+                        ? effectiveTotal
+                        : Math.max(effectiveTotal - refundInfo.totalRefundAmount, 0)
+                      if (!refundInfo.isFullyRefunded && !subCategories.markup && saleMarkupTotal > 0) {
                         computedReceiptTotal = Math.max(computedReceiptTotal - saleMarkupTotal, 0)
                       }
-                      if (!subCategories.interest && saleInterest > 0) {
+                      if (!refundInfo.isFullyRefunded && !subCategories.interest && saleInterest > 0) {
                         computedReceiptTotal = Math.max(computedReceiptTotal - saleInterest, 0)
                       }
 
@@ -11029,15 +11230,30 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                               <p className="text-[10px] text-slate-400">{formatDate(sale.saleDate)}</p>
                             </div>
                             <div className="text-right">
-                              <p className="font-mono font-bold text-slate-900">
+                              <p
+                                className={`font-mono font-bold ${
+                                  refundInfo.isFullyRefunded
+                                    ? "line-through text-slate-400"
+                                    : "text-slate-900"
+                                }`}
+                              >
                                 {formatMoney(computedReceiptTotal)}
                               </p>
                               <div className="flex flex-col items-end gap-0.5 mt-0.5">
-                                {!subCategories.markup && saleMarkupTotal > 0 ? (
+                                {refundInfo.isFullyRefunded ? (
+                                  <span className="font-mono text-[9px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2">
+                                    Refunded (−{formatMoney(refundInfo.totalRefundAmount)})
+                                  </span>
+                                ) : refundInfo.totalRefundAmount > 0 ? (
+                                  <span className="font-mono text-[9px] font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded px-1 py-0.2">
+                                    Partial Refund (−{formatMoney(refundInfo.totalRefundAmount)})
+                                  </span>
+                                ) : null}
+                                {!refundInfo.isFullyRefunded && !subCategories.markup && saleMarkupTotal > 0 ? (
                                   <span className="font-mono text-[9px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2">
                                     Excl. Mark-up (-{formatMoney(saleMarkupTotal)})
                                   </span>
-                                ) : subCategories.markup && saleMarkupTotal > 0 ? (
+                                ) : !refundInfo.isFullyRefunded && subCategories.markup && saleMarkupTotal > 0 ? (
                                   <span className="font-mono text-[9px] font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded px-1 py-0.2">
                                     +Mark-up: {formatMoney(saleMarkupTotal)}
                                   </span>
