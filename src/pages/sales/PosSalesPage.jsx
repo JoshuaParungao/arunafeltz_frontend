@@ -4041,7 +4041,6 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     if (paymentSettings.cash !== false) list.push(["CASH", "Cash (Physical)"])
     if (paymentSettings.gcash !== false) list.push(["GCASH", "GCash (Online)"])
     if (paymentSettings.bankTransfer !== false) list.push(["BANK_TRANSFER", "Bank Transfer (Any Bank)"])
-    if (paymentSettings.cardTerminal !== false) list.push(["CARD", "Card / Payment Terminal"])
     list.push(["OTHER", "Maya / PayMaya / Other Online"])
     return list
   }, [paymentSettings])
