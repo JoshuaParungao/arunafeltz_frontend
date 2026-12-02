@@ -5611,24 +5611,28 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           }
         : null,
       items: cart.map((line, index) => {
+        const rawDescription = String(line.description || "").trim()
         const lineDesc =
           line.type === "SERVICE"
-            ? line.serviceStaffName
-              ? `${line.description.trim()} [Done by: ${line.serviceStaffName}]`
-              : line.description.trim()
+            ? line.serviceStaffName && !rawDescription.includes("[Done by:")
+              ? `${rawDescription} [Done by: ${line.serviceStaffName}]`
+              : rawDescription
             : line.item?.itemName || "Item"
 
-        const baseUnit = getLineUnitPrice(line, pricingTerm)
-        const baseTotal = getLineTotal(line, pricingTerm)
+        const explicitMarkup =
+          line.markupPercent === "" ||
+          line.markupPercent === undefined ||
+          line.markupPercent === null
+            ? 0
+            : Number(line.markupPercent)
+        const termMarkup = PRICING_TERMS[pricingTerm]?.markupPercent || 0
+        const effectiveMarkup = explicitMarkup || termMarkup
 
-        // When AR Installment is selected, show the financed unit price with interest rate
-        const unitPrice = isCredit && termBasis < 1
-          ? Math.round((baseUnit / termBasis) * 100) / 100
-          : baseUnit
-
-        const lineTotal = isCredit && termBasis < 1
-          ? Math.round((baseTotal / termBasis) * 100) / 100
-          : baseTotal
+        // Keep item prices un-scaled by termBasis here because SaleDetailDialog -> groupReceiptItems
+        // already applies termBasis scaling once when rendering the Warranty Receipt table.
+        const rawBaseUnit = getLineBaseUnitPrice(line)
+        const unitPrice = getLineUnitPrice(line, pricingTerm)
+        const lineTotal = getLineTotal(line, pricingTerm)
 
         let availableStock = null
         if (line.item?.availableStock !== undefined && line.item?.availableStock !== null) {
@@ -5654,7 +5658,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           itemNameSnapshot: line.item?.itemName || lineDesc,
           description: lineDesc,
           quantity: Number(line.quantity || 1),
-          baseUnitPriceSnapshot: baseUnit,
+          baseUnitPriceSnapshot: rawBaseUnit,
+          markupPercent: effectiveMarkup,
           unitPrice,
           discountAmount: Number(line.discountAmount || 0),
           lineTotal,
@@ -5823,9 +5828,10 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
           if (line.type === "SERVICE") {
             const rawDescription = line.description.trim()
-            const finalDescription = line.serviceStaffName
-              ? `${rawDescription} [Done by: ${line.serviceStaffName}]`
-              : rawDescription
+            const finalDescription =
+              line.serviceStaffName && !rawDescription.includes("[Done by:")
+                ? `${rawDescription} [Done by: ${line.serviceStaffName}]`
+                : rawDescription
 
             return [{
               description: finalDescription,
