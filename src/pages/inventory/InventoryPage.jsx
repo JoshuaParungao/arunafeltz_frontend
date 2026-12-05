@@ -30,6 +30,21 @@ function formatNumber(value) {
   return number.toLocaleString("en-PH")
 }
 
+const STOCK_LEVEL_OPTIONS = [
+  { value: "", label: "All Stock Levels", chipClass: "bg-slate-100 text-slate-700" },
+  { value: "IN_STOCK", label: "In Stock", chipClass: "bg-emerald-50 border border-emerald-200 text-emerald-800" },
+  { value: "LOW_STOCK", label: "Low Stock", chipClass: "bg-amber-50 border border-amber-200 text-amber-800" },
+  { value: "OUT_OF_STOCK", label: "Out of Stock", chipClass: "bg-red-50 border border-red-200 text-red-700" },
+]
+
+function getStockLevelLabel(value) {
+  return STOCK_LEVEL_OPTIONS.find((opt) => opt.value === value)?.label || "All Stock Levels"
+}
+
+function getStockLevelChipClass(value) {
+  return STOCK_LEVEL_OPTIONS.find((opt) => opt.value === value)?.chipClass || "bg-slate-100 text-slate-700"
+}
+
 function StockBadge({ item }) {
   const availableQuantity = Number(item.quantityAvailable || 0)
   const reorderLevel = Number(item.reorderLevel || 0)
@@ -37,7 +52,7 @@ function StockBadge({ item }) {
   if (availableQuantity <= 0) {
     return (
       <span className="inline-flex rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
-        Out of stock
+        Out of Stock
       </span>
     )
   }
@@ -45,14 +60,14 @@ function StockBadge({ item }) {
   if (reorderLevel > 0 && availableQuantity <= reorderLevel) {
     return (
       <span className="inline-flex rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">
-        Low stock
+        Low Stock
       </span>
     )
   }
 
   return (
     <span className="inline-flex rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
-      Stock is okay
+      In Stock
     </span>
   )
 }
@@ -141,7 +156,7 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
   const [mainCatFilter, setMainCatFilter] = useState("")
   const [subCatFilter, setSubCatFilter] = useState("")
   const [statusFilter, setStatusFilter] = useState("")
-  const [lowStockOnly, setLowStockOnly] = useState("")
+  const [stockLevelFilter, setStockLevelFilter] = useState("")
   const [categoryOptions, setCategoryOptions] = useState([])
   const [branchOptions, setBranchOptions] = useState([])
   const [viewingBranchId, setViewingBranchId] = useState(selectedBranch?.id || "")
@@ -285,8 +300,8 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
         params.status = statusFilter
       }
 
-      if (lowStockOnly) {
-        params.lowStockOnly = lowStockOnly
+      if (stockLevelFilter) {
+        params.stockLevel = stockLevelFilter
       }
 
       if (effectiveCategoryId) {
@@ -305,7 +320,7 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
     } finally {
       setIsLoading(false)
     }
-  }, [effectiveCategoryId, lowStockOnly, page, pageSize, searchText, statusFilter, viewingBranchId])
+  }, [effectiveCategoryId, page, pageSize, searchText, statusFilter, stockLevelFilter, viewingBranchId])
 
   const loadRequestCatalog = useCallback(async () => {
     if (!isBulkRequestOpen || !requestSourceBranchId) {
@@ -338,7 +353,7 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
     setMainCatFilter("")
     setSubCatFilter("")
     setStatusFilter("")
-    setLowStockOnly("")
+    setStockLevelFilter("")
     setPage(1)
   }
 
@@ -603,8 +618,8 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
         params.status = statusFilter
       }
 
-      if (lowStockOnly) {
-        params.lowStockOnly = lowStockOnly
+      if (stockLevelFilter) {
+        params.stockLevel = stockLevelFilter
       }
 
       if (effectiveCategoryId) {
@@ -647,7 +662,7 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
             : "All categories",
         ],
         ["Status", statusFilter || "All statuses"],
-        ["Low stock only", lowStockOnly === "true" ? "Yes" : "No"],
+        ["Stock Level", getStockLevelLabel(stockLevelFilter)],
       ]
 
       exportInventoryPdf(filteredExportItems, {
@@ -676,8 +691,8 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
       if (statusFilter) {
         params.status = statusFilter
       }
-      if (lowStockOnly) {
-        params.lowStockOnly = lowStockOnly
+      if (stockLevelFilter) {
+        params.stockLevel = stockLevelFilter
       }
       if (effectiveCategoryId) {
         params.categoryId = effectiveCategoryId
@@ -729,7 +744,7 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
           categoryOptions.find((c) => c.id === effectiveCategoryId)?.name || "All categories",
         ],
         ["Status", statusFilter || "All statuses"],
-        ["Low stock only", lowStockOnly === "true" ? "Yes" : "No"],
+        ["Stock Level", getStockLevelLabel(stockLevelFilter)],
       ]
 
       exportReportExcel({
@@ -1251,13 +1266,16 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
             <select
               className="mt-1 w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 outline-none transition focus:border-[var(--color-maroon)]"
               onChange={(event) => {
-                setLowStockOnly(event.target.value)
+                setStockLevelFilter(event.target.value)
                 setPage(1)
               }}
-              value={lowStockOnly}
+              value={stockLevelFilter}
             >
-              <option value="">All stock levels</option>
-              <option value="true">Low stock only</option>
+              {STOCK_LEVEL_OPTIONS.map((option) => (
+                <option key={option.value || "ALL"} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </label>
 
@@ -1283,7 +1301,7 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
         </div>
 
         {/* Active Filter Chips */}
-        {mainCatFilter || subCatFilter || statusFilter || lowStockOnly ? (
+        {mainCatFilter || subCatFilter || statusFilter || stockLevelFilter ? (
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
               Active Filters:
@@ -1312,10 +1330,10 @@ export default function InventoryPage({ initialContext, selectedBranch, user }) 
                 </button>
               </span>
             ) : null}
-            {lowStockOnly ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                Low stock only
-                <button onClick={() => { setLowStockOnly(""); setPage(1) }} className="hover:text-red-600">
+            {stockLevelFilter ? (
+              <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${getStockLevelChipClass(stockLevelFilter)}`}>
+                Stock Level: {getStockLevelLabel(stockLevelFilter)}
+                <button onClick={() => { setStockLevelFilter(""); setPage(1) }} className="hover:text-red-600">
                   <X size={12} />
                 </button>
               </span>
