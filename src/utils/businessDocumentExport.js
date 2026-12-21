@@ -1229,8 +1229,11 @@ export function exportWarrantyReceiptPdf(sale, options = {}) {
   })
 
   const margin = 12
-  const pageWidth = 210
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const pageHeight = doc.internal.pageSize.getHeight()
   const contentWidth = pageWidth - margin * 2
+  const continuationTopY = 20
+  const bottomLimitY = pageHeight - 14
 
   const branch = sale?.branch || context?.branch || {}
   const customer = sale?.customer || {}
@@ -1497,7 +1500,8 @@ export function exportWarrantyReceiptPdf(sale, options = {}) {
     head: tableHead,
     body: tableBody,
     theme: "plain",
-    margin: { left: margin, right: margin },
+    margin: { top: continuationTopY, left: margin, right: margin, bottom: 16 },
+    rowPageBreak: "avoid",
     styles: {
       font: "helvetica",
       fontSize: 7.5,
@@ -1524,34 +1528,6 @@ export function exportWarrantyReceiptPdf(sale, options = {}) {
   })
 
   let finalY = doc.lastAutoTable?.finalY || tableStartY + 20
-
-  if (sale?.remarks) {
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(7.5)
-    doc.setTextColor(0, 0, 0)
-    doc.text("Remarks: ", margin, finalY + 3.5)
-    doc.setFont("helvetica", "normal")
-    doc.setTextColor(50, 50, 50)
-    const remarksLines = doc.splitTextToSize(
-      sanitizeForPdf(sale.remarks),
-      contentWidth - 16
-    )
-    doc.text(remarksLines, margin + 14, finalY + 3.5)
-    finalY += Math.max(remarksLines.length * 3.5, 4) + 1.5
-  }
-
-  doc.setLineWidth(0.6)
-  doc.setDrawColor(0, 0, 0)
-  doc.line(margin, finalY + 1, margin + contentWidth, finalY + 1)
-  doc.line(margin, finalY + 1.8, margin + contentWidth, finalY + 1.8)
-
-  finalY += 4
-
-  // Financial Summary
-  doc.setFont("helvetica", "italic")
-  doc.setFontSize(8)
-  doc.setTextColor(60, 60, 60)
-  doc.text("This receipt is not valid for input tax.", margin, finalY + 4)
 
   const totalsLabelX = margin + contentWidth - 65
   const totalsValueX = margin + contentWidth
@@ -1580,6 +1556,83 @@ export function exportWarrantyReceiptPdf(sale, options = {}) {
     : Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100)
 
   const isFinance = Boolean(isCreditCardWithDp || isCredit || sale?.creditAccount)
+  const footerBlockHeight = 4 + (isFinance ? 18 : 16) + 12 + 17
+
+  if (sale?.remarks) {
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(7.5)
+    const remarksLines = doc.splitTextToSize(
+      sanitizeForPdf(sale.remarks),
+      contentWidth - 16
+    )
+    const remarksLineHeight = 3.4
+    const totalRemarksHeight =
+      Math.max(remarksLines.length * remarksLineHeight, 4) + 2
+
+    if (
+      finalY > continuationTopY &&
+      finalY + totalRemarksHeight + footerBlockHeight > bottomLimitY &&
+      continuationTopY + totalRemarksHeight + footerBlockHeight <= bottomLimitY
+    ) {
+      doc.addPage()
+      finalY = continuationTopY
+    }
+
+    let lineIdx = 0
+    let isFirstChunk = true
+    while (lineIdx < remarksLines.length) {
+      const availableHeight = bottomLimitY - (finalY + 3.5)
+      const maxLinesHere = Math.floor(availableHeight / remarksLineHeight)
+
+      if (maxLinesHere < 1) {
+        doc.addPage()
+        finalY = continuationTopY
+        continue
+      }
+
+      const chunk = remarksLines.slice(lineIdx, lineIdx + maxLinesHere)
+      if (isFirstChunk) {
+        doc.setFont("helvetica", "bold")
+        doc.setFontSize(7.5)
+        doc.setTextColor(0, 0, 0)
+        doc.text("Remarks: ", margin, finalY + 3.5)
+      }
+
+      doc.setFont("helvetica", "normal")
+      doc.setFontSize(7.5)
+      doc.setTextColor(50, 50, 50)
+      chunk.forEach((line, idx) => {
+        doc.text(line, margin + 14, finalY + 3.5 + idx * remarksLineHeight)
+      })
+
+      finalY += Math.max(chunk.length * remarksLineHeight, 4) + 2
+      lineIdx += chunk.length
+      isFirstChunk = false
+
+      if (lineIdx < remarksLines.length) {
+        doc.addPage()
+        finalY = continuationTopY
+      }
+    }
+  }
+
+  if (finalY + footerBlockHeight > bottomLimitY) {
+    doc.addPage()
+    finalY = continuationTopY
+  }
+
+  doc.setLineWidth(0.6)
+  doc.setDrawColor(0, 0, 0)
+  doc.line(margin, finalY + 1, margin + contentWidth, finalY + 1)
+  doc.line(margin, finalY + 1.8, margin + contentWidth, finalY + 1.8)
+
+  finalY += 4
+
+  // Financial Summary
+  doc.setFont("helvetica", "italic")
+  doc.setFontSize(8)
+  doc.setTextColor(60, 60, 60)
+  doc.text("This receipt is not valid for input tax.", margin, finalY + 4)
 
   if (isFinance) {
     let curY = finalY + 4
@@ -1764,6 +1817,49 @@ export function exportWarrantyReceiptPdf(sale, options = {}) {
       doc.setFontSize(6.5)
       doc.setTextColor(100, 100, 100)
       doc.text(col.sub, x + sigLineW / 2, finalY + 11.5, { align: "center" })
+    }
+  }
+
+  const totalPages = doc.getNumberOfPages()
+  if (totalPages > 1) {
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+      doc.setPage(pageNumber)
+
+      if (pageNumber > 1) {
+        doc.setFont("helvetica", "bold")
+        doc.setFontSize(8)
+        doc.setTextColor(0, 0, 0)
+        doc.text("ARUNAFELTZ COMPUTER PARTS AND ACCESSORIES SHOP", margin, 11)
+
+        doc.setFont("helvetica", "bolditalic")
+        doc.setFontSize(8)
+        doc.setTextColor(0, 32, 96)
+        doc.text(
+          `WARRANTY RECEIPT No. ${safeReceiptCode} (Continued)`,
+          margin + contentWidth,
+          11,
+          { align: "right" }
+        )
+
+        doc.setLineWidth(0.25)
+        doc.setDrawColor(180, 180, 180)
+        doc.line(margin, 13.5, margin + contentWidth, 13.5)
+      }
+
+      doc.setFont("helvetica", "normal")
+      doc.setFontSize(7.5)
+      doc.setTextColor(90, 90, 90)
+      doc.text(
+        `Warranty Receipt No. ${safeReceiptCode}`,
+        margin,
+        pageHeight - 7
+      )
+      doc.text(
+        `Page ${pageNumber} of ${totalPages}`,
+        margin + contentWidth,
+        pageHeight - 7,
+        { align: "right" }
+      )
     }
   }
 
