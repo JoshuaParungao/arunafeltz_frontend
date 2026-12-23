@@ -1064,11 +1064,28 @@ export function groupReceiptItems(items = [], options = {}) {
       ? rawUnitPrice
       : (baseSnapshot != null ? baseSnapshot : rawUnitPrice)
 
+    const qty = Number(item.quantity || 1)
+    const discountAmount = Number(item.discountAmount || 0)
+    const grossLine = qty * effectiveBasePrice
+    const rawLineTotal =
+      item.lineTotal != null
+        ? Number(item.lineTotal)
+        : Math.max(0, Math.round((grossLine - discountAmount) * 100) / 100)
+
+    // When a line has a discount, customer-facing unit price must reflect the discounted net unit price
+    const hasDiscount =
+      discountAmount > 0 ||
+      (item.lineTotal != null && qty > 0 && rawLineTotal < grossLine - 0.005)
+    const netBaseUnitPrice =
+      hasDiscount && qty > 0
+        ? Math.max(0, Math.round((rawLineTotal / qty) * 100) / 100)
+        : effectiveBasePrice
+
     const shouldScaleItem =
-      !isCreditCardWithDp && effectiveBasePrice > 0 && termBasis < 1
+      !isCreditCardWithDp && netBaseUnitPrice > 0 && termBasis < 1
     const unitPrice = shouldScaleItem
-      ? Math.round((effectiveBasePrice / termBasis) * 100) / 100
-      : effectiveBasePrice
+      ? Math.round((netBaseUnitPrice / termBasis) * 100) / 100
+      : netBaseUnitPrice
 
     const serial = (
       item.serialNumber ||
@@ -1080,10 +1097,9 @@ export function groupReceiptItems(items = [], options = {}) {
     const itemId = item.itemId || item.item?.id || itemCode
     const groupKey = `${itemId}___${itemCode}___${description}___${warrantyBadge}___${unitPrice}`
 
-    const qty = Number(item.quantity || 1)
     const lineTotal = shouldScaleItem
-      ? Math.round((qty * unitPrice) * 100) / 100
-      : Number(item.lineTotal != null ? item.lineTotal : (qty * unitPrice))
+      ? Math.round((rawLineTotal / termBasis) * 100) / 100
+      : rawLineTotal
 
     let availableStock = null
     if (item.availableStock !== undefined && item.availableStock !== null) {
@@ -1446,6 +1462,7 @@ export function exportWarrantyReceiptPdf(sale, options = {}) {
     sale?.creditAccount?.cashPromoTotalAmount ??
       sale?.creditAccount?.sourceTotalAmountSnapshot ??
       options?.installmentCalculation?.cashPromoTotal ??
+      sale?.grandTotal ??
       sale?.subtotal ??
       0
   )

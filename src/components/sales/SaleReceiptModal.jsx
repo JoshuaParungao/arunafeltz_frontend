@@ -198,6 +198,7 @@ export default function SaleReceiptModal({ sale: initialSale, saleId, onClose })
       sale?.creditAccount?.cashPromoTotalAmount ??
         sale?.creditAccount?.sourceTotalAmountSnapshot ??
         sale?.installmentCalculation?.cashPromoTotal ??
+        sale?.grandTotal ??
         sale?.subtotal ??
         0
     )

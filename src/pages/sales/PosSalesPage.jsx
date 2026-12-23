@@ -1308,6 +1308,7 @@ function SaleDetailDialog({
     sale?.creditAccount?.cashPromoTotalAmount ??
       sale?.creditAccount?.sourceTotalAmountSnapshot ??
       sale?.installmentCalculation?.cashPromoTotal ??
+      sale?.grandTotal ??
       sale?.subtotal ??
       0
   )
@@ -2252,7 +2253,7 @@ function AppendSaleItemsDialog({ installmentRates, isSaving, onClose, onConfirm,
   const financingSummary = useMemo(() => {
     if (!isCreditSale) return null
 
-    const prevCashPromo = Number(sale?.creditAccount?.cashPromoTotalAmount || sale?.creditAccount?.sourceTotalAmountSnapshot || sale?.subtotal || sale?.grandTotal || 0)
+    const prevCashPromo = Number(sale?.creditAccount?.cashPromoTotalAmount ?? sale?.creditAccount?.sourceTotalAmountSnapshot ?? sale?.grandTotal ?? sale?.subtotal ?? 0)
     const combinedCashPromo = prevCashPromo + addedGrandTotal
     const prevDownpayment = Number(sale?.creditAccount?.downpaymentAmount || 0)
     const addedDownpayment = Number(paymentAmount || 0)
@@ -5974,6 +5975,13 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
               ...(sale.creditAccount || {}),
               provider: paymentMethod,
               term: creditTerm,
+              cashPromoTotalAmount:
+                sale.creditAccount?.cashPromoTotalAmount ??
+                sale.creditAccount?.sourceTotalAmountSnapshot ??
+                totals.grandTotal,
+              sourceTotalAmountSnapshot:
+                sale.creditAccount?.sourceTotalAmountSnapshot ??
+                totals.grandTotal,
               initialPaymentAmount: downpayment,
               downpaymentAmount: downpayment,
               principalAmount: regularTotal,
@@ -5986,22 +5994,23 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
             }
           : sale.creditAccount,
         items: (sale.items || []).map((item, index) => {
-          const baseUnit = Number(item.unitPrice || 0)
-          const baseTotal = Number(item.lineTotal || (Number(item.quantity || 1) * baseUnit))
-
-          const unitPrice = isReceivableCheckout && termBasis < 1
-            ? Math.round((baseUnit / termBasis) * 100) / 100
-            : baseUnit
-
-          const lineTotal = isReceivableCheckout && termBasis < 1
-            ? Math.round((baseTotal / termBasis) * 100) / 100
-            : baseTotal
+          const rawUnit = Number(item.unitPrice || 0)
+          const qty = Number(item.quantity || 1)
+          const disc = Number(item.discountAmount || 0)
+          const rawTotal =
+            item.lineTotal != null
+              ? Number(item.lineTotal)
+              : Math.max(0, Math.round((qty * rawUnit - disc) * 100) / 100)
 
           return {
             ...item,
-            baseUnitPriceSnapshot: baseUnit,
-            unitPrice,
-            lineTotal,
+            baseUnitPriceSnapshot:
+              item.baseUnitPriceSnapshot != null
+                ? Number(item.baseUnitPriceSnapshot)
+                : rawUnit,
+            unitPrice: rawUnit,
+            discountAmount: disc,
+            lineTotal: rawTotal,
             serialNumber: cartSnapshot[index]?.serialNumber || item.serialNumber || null,
           }
         }),
