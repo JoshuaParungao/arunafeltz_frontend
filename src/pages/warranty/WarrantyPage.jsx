@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   BarChart3,
   CheckCircle2,
@@ -210,6 +210,9 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
   const [selectedSale, setSelectedSale] = useState(null)
   const [saleSearchText, setSaleSearchText] = useState("")
   const [isSaleDropdownOpen, setIsSaleDropdownOpen] = useState(false)
+  const [saleItemSearchText, setSaleItemSearchText] = useState("")
+  const [isSaleItemDropdownOpen, setIsSaleItemDropdownOpen] = useState(false)
+  const saleItemPickerRef = useRef(null)
   const [selectedClaim, setSelectedClaim] = useState(null)
   const [search, setSearch] = useState(initialContext?.search || "")
   const [statusFilter, setStatusFilter] = useState("")
@@ -530,6 +533,8 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
   const selectSale = async (saleId) => {
     setCreateForm((form) => ({ ...form, saleId, saleItemId: "", itemId: "", serialId: "" }))
     setSelectedSale(null)
+    setSaleItemSearchText("")
+    setIsSaleItemDropdownOpen(false)
     if (!saleId) return
     setIsSaleLoading(true)
     try {
@@ -552,6 +557,8 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
       itemId: line?.itemId || "",
       serialId: line?.serialId || "",
     }))
+    setSaleItemSearchText("")
+    setIsSaleItemDropdownOpen(false)
   }
 
   const submitCreate = async (event) => {
@@ -581,6 +588,8 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
       setCreateForm(EMPTY_CREATE)
       setSelectedSale(null)
       setSaleSearchText("")
+      setSaleItemSearchText("")
+      setIsSaleItemDropdownOpen(false)
       setNotice("Customer warranty claim received successfully.")
       await loadClaims()
       if (createdClaim) {
@@ -933,6 +942,37 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
       })
       .slice(0, 30)
   }, [sales, saleSearchText])
+
+  const selectedSaleItem = useMemo(() => {
+    if (!selectedSale?.items || !createForm.saleItemId) return null
+    return selectedSale.items.find((item) => item.id === createForm.saleItemId) || null
+  }, [selectedSale, createForm.saleItemId])
+
+  const filteredSaleItems = useMemo(() => {
+    const receiptItems = Array.isArray(selectedSale?.items) ? selectedSale.items : []
+    const query = saleItemSearchText.trim().toLowerCase()
+    if (!query) return receiptItems
+    return receiptItems.filter((line) => {
+      const serialNo = line.serial?.serialNumber || line.serialNumber || ""
+      const itemCode = line.itemCodeSnapshot || line.item?.itemCode || ""
+      const itemName = line.itemNameSnapshot || line.description || line.item?.itemName || ""
+      const lineLabel = `line ${line.lineNo} #${line.lineNo}`
+      return [serialNo, itemCode, itemName, line.description, lineLabel]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(query))
+    })
+  }, [selectedSale, saleItemSearchText])
+
+  useEffect(() => {
+    if (!isSaleItemDropdownOpen) return
+    const handleOutsideClick = (event) => {
+      if (saleItemPickerRef.current && !saleItemPickerRef.current.contains(event.target)) {
+        setIsSaleItemDropdownOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick)
+    return () => document.removeEventListener("mousedown", handleOutsideClick)
+  }, [isSaleItemDropdownOpen])
 
   return (
     <div className="space-y-6">
@@ -1685,6 +1725,8 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
             setShowCreate(false)
             setSaleSearchText("")
             setIsSaleDropdownOpen(false)
+            setSaleItemSearchText("")
+            setIsSaleItemDropdownOpen(false)
           }}
           title="Receive Customer Warranty Claim"
           wide
@@ -1777,21 +1819,173 @@ export default function WarrantyPage({ initialContext, onNavigate, selectedBranc
                   )}
                 </div>
 
-                <Field label="Purchased Item from Receipt">
-                  <select
-                    className={FIELD_CLASS}
-                    disabled={!selectedSale || isSaleLoading}
-                    onChange={(event) => selectSaleItem(event.target.value)}
-                    value={createForm.saleItemId}
-                  >
-                    <option value="">{isSaleLoading ? "Loading receipt items…" : "Select purchased line item"}</option>
-                    {selectedSale?.items?.map((line) => (
-                      <option key={line.id} value={line.id}>
-                        Line {line.lineNo}: {line.itemNameSnapshot || line.description} {line.serialId ? " (Serialized)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                <div className="block text-xs font-bold text-[var(--color-text-strong)]" ref={saleItemPickerRef}>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Purchased Item from Receipt
+                  </span>
+                  {selectedSaleItem ? (
+                    <div className="mt-1.5 flex items-start justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-2.5 shadow-2xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            Line {selectedSaleItem.lineNo}
+                          </span>
+                          {(selectedSaleItem.serial?.serialNumber || selectedSaleItem.serialNumber) ? (
+                            <span className="rounded bg-emerald-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                              S/N: {selectedSaleItem.serial?.serialNumber || selectedSaleItem.serialNumber}
+                            </span>
+                          ) : selectedSaleItem.serialId ? (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              Serialized
+                            </span>
+                          ) : null}
+                          {(selectedSaleItem.itemCodeSnapshot || selectedSaleItem.item?.itemCode) ? (
+                            <span className="font-mono text-[10px] font-semibold text-emerald-800">
+                              {selectedSaleItem.itemCodeSnapshot || selectedSaleItem.item?.itemCode}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-1 text-[11px] font-semibold text-emerald-900 break-words leading-snug">
+                          {selectedSaleItem.itemNameSnapshot || selectedSaleItem.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-700 transition"
+                        onClick={() => selectSaleItem("")}
+                        title="Change purchased item"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="relative mt-1.5">
+                      <div className="relative">
+                        <Search
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)]"
+                          size={15}
+                        />
+                        <input
+                          type="text"
+                          disabled={!selectedSale || isSaleLoading}
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2 pl-9 pr-8 text-xs font-normal outline-none transition focus:bg-white focus:border-[var(--color-maroon)] disabled:cursor-not-allowed disabled:opacity-60"
+                          placeholder={
+                            isSaleLoading
+                              ? "Loading receipt items…"
+                              : selectedSale
+                                ? "Search or scan serial #, item name, code, or line #..."
+                                : "Select a receipt first..."
+                          }
+                          value={saleItemSearchText}
+                          onFocus={() => {
+                            if (selectedSale && !isSaleLoading) setIsSaleItemDropdownOpen(true)
+                          }}
+                          onChange={(e) => {
+                            setSaleItemSearchText(e.target.value)
+                            setIsSaleItemDropdownOpen(true)
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setIsSaleItemDropdownOpen(false)
+                            } else if (e.key === "Enter" && isSaleItemDropdownOpen) {
+                              const query = saleItemSearchText.trim().toLowerCase()
+                              const exactSerial = filteredSaleItems.find(
+                                (line) =>
+                                  String(line.serial?.serialNumber || line.serialNumber || "")
+                                    .trim()
+                                    .toLowerCase() === query
+                              )
+                              const autoPick = exactSerial || (filteredSaleItems.length === 1 ? filteredSaleItems[0] : null)
+                              if (autoPick) {
+                                e.preventDefault()
+                                selectSaleItem(autoPick.id)
+                              }
+                            }
+                          }}
+                        />
+                        {saleItemSearchText ? (
+                          <button
+                            type="button"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                            onClick={() => setSaleItemSearchText("")}
+                            title="Clear search"
+                          >
+                            <X size={13} />
+                          </button>
+                        ) : null}
+                      </div>
+                      {isSaleItemDropdownOpen && selectedSale && !isSaleLoading ? (
+                        <div className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
+                          <div className="sticky top-0 z-10 flex items-center justify-between bg-slate-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <span>
+                              Showing {filteredSaleItems.length} of {(selectedSale.items || []).length} item
+                              {(selectedSale.items || []).length === 1 ? "" : "s"}
+                            </span>
+                            <button
+                              type="button"
+                              className="text-slate-400 hover:text-slate-700"
+                              onClick={() => setIsSaleItemDropdownOpen(false)}
+                            >
+                              Close
+                            </button>
+                          </div>
+                          {filteredSaleItems.length === 0 ? (
+                            <p className="p-3 text-center text-xs font-normal text-slate-500">
+                              No receipt item matches &ldquo;{saleItemSearchText}&rdquo;.
+                            </p>
+                          ) : (
+                            filteredSaleItems.map((line) => {
+                              const serialNo = line.serial?.serialNumber || line.serialNumber || ""
+                              const itemCode = line.itemCodeSnapshot || line.item?.itemCode || ""
+                              const itemName = line.itemNameSnapshot || line.description || line.item?.itemName || "Item"
+                              return (
+                                <button
+                                  key={line.id}
+                                  type="button"
+                                  className="w-full p-2.5 text-left hover:bg-slate-50 transition flex items-start justify-between gap-2"
+                                  onClick={() => selectSaleItem(line.id)}
+                                >
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                        Line {line.lineNo}
+                                      </span>
+                                      {serialNo ? (
+                                        <span className="rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-800">
+                                          S/N: {serialNo}
+                                        </span>
+                                      ) : line.serialId ? (
+                                        <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                          Serialized
+                                        </span>
+                                      ) : null}
+                                      {itemCode ? (
+                                        <span className="font-mono text-[10px] text-slate-400">
+                                          {itemCode}
+                                        </span>
+                                      ) : null}
+                                      {Number(line.quantity || 1) > 1 ? (
+                                        <span className="text-[10px] font-semibold text-slate-500">
+                                          Qty: {line.quantity}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <p className="text-[11px] font-medium text-slate-900 break-words leading-snug">
+                                      {itemName}
+                                    </p>
+                                  </div>
+                                  <span className="shrink-0 mt-0.5 text-[10px] font-bold text-[var(--color-maroon)] bg-rose-50 px-2 py-0.5 rounded-md">
+                                    Select
+                                  </span>
+                                </button>
+                              )
+                            })
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="grid gap-4 lg:grid-cols-3">

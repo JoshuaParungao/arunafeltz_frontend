@@ -3209,7 +3209,11 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
           String(item.description || "").toUpperCase().includes(searchTarget)
         )
         const saleTotalForJo = matchingLines.reduce(
-          (sum, line) => sum + Number(line.unitPrice || 0) * Number(line.quantity || 1),
+          (sum, line) =>
+            sum +
+            (line.lineTotal != null
+              ? Number(line.lineTotal)
+              : Number(line.unitPrice || 0) * Number(line.quantity || 1)),
           0
         )
         const joAmount =
@@ -3269,13 +3273,21 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
       const response = await getServiceJobById(job.id)
       const freshJob = response?.data || job
       setSelectedJob(freshJob)
-      if (
-        freshJob &&
-        !freshJob.releasedAt &&
-        freshJob.status !== "COMPLETED" &&
-        freshJob.status !== "CANCELLED"
-      ) {
-        checkAndSyncPosBilling(freshJob, { silent: true })
+      if (freshJob && freshJob.status !== "CANCELLED") {
+        const payment = getEffectiveJobPaymentState(freshJob)
+        const charge = Number(
+          freshJob.finalServiceCharge ??
+            freshJob.baseServiceCharge ??
+            freshJob.estimatedServiceCharge ??
+            0
+        )
+        const needsPosSync =
+          !freshJob.releasedAt && freshJob.status !== "COMPLETED"
+            ? true
+            : charge > 0 && (!payment.isBilledInPos || payment.remainingBalance > 0)
+        if (needsPosSync) {
+          checkAndSyncPosBilling(freshJob, { silent: true })
+        }
       }
     } catch (error) {
       setErrorMessage(apiError(error, "Could not load job order details."))
@@ -3552,6 +3564,11 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
     setErrorMessage("")
     try {
       const intakeRecord = extractIntakeRecord(selectedJob)
+      const existingPosTags = (selectedJob.serviceNotes || "").match(/\[BILLED IN POS:[^\]]*\]/gi) || []
+      const billedInPosTag = existingPosTags.join("\n")
+      const pullOutMatch = (selectedJob.serviceNotes || "").match(/\[CLIENT PULL-OUT\]:[^\n]*/i)
+      const clientPullOutTag = pullOutMatch ? pullOutMatch[0] : ""
+
       const cleanFreeNotes = (selectedJob.serviceNotes || "")
         .replace(/\[INTAKE_RECORD_V1\]:[\s\S]*?(\n\n|$)/g, "")
         .replace(/\[SERVICE_TASKS_V1\]:[\s\S]*?(\n\n|$)/g, "")
@@ -3563,6 +3580,8 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
         backjobRecord: extractBackjobRecord(selectedJob).isBackjob ? extractBackjobRecord(selectedJob) : null,
         tasks: updatedTasks,
         parts: updatedParts,
+        billedInPosTag,
+        clientPullOutTag,
         freeNotes: cleanFreeNotes,
       })
 
@@ -3681,8 +3700,8 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
       const intakeRecord = extractIntakeRecord(selectedJob)
       const tasks = extractServiceTasks(selectedJob)
       const parts = extractServiceParts(selectedJob)
-      const posMatch = (selectedJob.serviceNotes || "").match(/\[BILLED IN POS:[^\]]*\]/)
-      const billedInPosTag = posMatch ? posMatch[0] : ""
+      const posMatches = (selectedJob.serviceNotes || "").match(/\[BILLED IN POS:[^\]]*\]/gi) || []
+      const billedInPosTag = posMatches.join("\n")
       const clientPullOutTag = actionStatus === "CANCELLED"
         ? "[CLIENT PULL-OUT]: Unit released unrepaired / pulled out by client."
         : ""
@@ -5421,6 +5440,21 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
                               <div className="flex justify-between items-center text-rose-700 font-bold">
                                 <span>Balance Due</span>
                                 <span className="font-mono">{money(effectiveBalance)}</span>
+                              </div>
+                            ) : null}
+                            {selectedJob.status !== "CANCELLED" &&
+                              Number(selectedJob.finalServiceCharge ?? selectedJob.baseServiceCharge ?? 0) > 0 &&
+                              (!isBilledInPos || effectiveBalance > 0) ? (
+                              <div className="pt-1.5 border-t border-slate-100 flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={isSyncingBilling}
+                                  onClick={() => checkAndSyncPosBilling(selectedJob)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <RefreshCw size={11} className={isSyncingBilling ? "animate-spin" : ""} />
+                                  {isSyncingBilling ? "Syncing POS..." : "Sync POS Invoice"}
+                                </button>
                               </div>
                             ) : null}
                           </>

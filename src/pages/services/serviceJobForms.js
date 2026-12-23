@@ -401,15 +401,28 @@ export function getEffectiveJobPaymentState(job) {
     const invCode = match[1]
     if (!billedInvoices.includes(invCode)) {
       billedInvoices.push(invCode)
-    }
-    if (match[2]) {
-      posBilledAmount += Number(match[2])
-    } else {
-      hasTagWithoutAmount = true
+      if (match[2]) {
+        posBilledAmount += Number(match[2])
+      } else {
+        hasTagWithoutAmount = true
+      }
     }
   }
 
-  const legacyMatch = (job.releaseNotes || "").match(/via POS invoice\s*([A-Za-z0-9_-]+)/i)
+  const releaseInvoiceRegex = /\(Invoice\s*#?([A-Za-z0-9_-]+)(?:\s+Amount:\s*([\d.]+))?\)/gi
+  for (const match of [...(job.releaseNotes || "").matchAll(releaseInvoiceRegex)]) {
+    const invCode = match[1]
+    if (!billedInvoices.includes(invCode)) {
+      billedInvoices.push(invCode)
+      if (match[2]) {
+        posBilledAmount += Number(match[2])
+      } else {
+        hasTagWithoutAmount = true
+      }
+    }
+  }
+
+  const legacyMatch = (job.releaseNotes || "").match(/via POS invoice\s*#?([A-Za-z0-9_-]+)/i)
   if (legacyMatch && !billedInvoices.includes(legacyMatch[1])) {
     billedInvoices.push(legacyMatch[1])
     hasTagWithoutAmount = true
