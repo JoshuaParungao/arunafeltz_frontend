@@ -5037,7 +5037,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       return
     }
 
-    // Auto-fill customer info if present
+    // Auto-fill customer info if present; clear previous customer for walk-in JOs
     if (job.customerId) {
       setSelectedCustomerId(job.customerId)
       const found = customers.find((c) => c.id === job.customerId)
@@ -5047,11 +5047,27 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         setCustomerAddress(found.address || "")
         setCustomerEmail(found.email || "")
         setCustomerCompany(found.companyName || "")
+      } else {
+        setCustomerSearch(job.customer?.fullName || job.customerNameSnapshot || "")
+        setCustomerPhone(job.customer?.mobileNumber || job.customerContactSnapshot || "")
+        setCustomerAddress(job.customer?.address || job.customerAddressSnapshot || "")
+        setCustomerEmail(job.customer?.email || "")
+        setCustomerCompany(job.customer?.companyName || "")
       }
     } else if (job.customerNameSnapshot) {
+      setSelectedCustomerId("")
       setCustomerSearch(job.customerNameSnapshot)
       setCustomerPhone(job.customerContactSnapshot || "")
       setCustomerAddress(job.customerAddressSnapshot || "")
+      setCustomerEmail("")
+      setCustomerCompany("")
+    } else {
+      setSelectedCustomerId("")
+      setCustomerSearch("")
+      setCustomerPhone("")
+      setCustomerAddress("")
+      setCustomerEmail("")
+      setCustomerCompany("")
     }
 
     const tasks = extractServiceTasks(job)
@@ -5195,7 +5211,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
   const handleSelectQuotation = useCallback(async (quote) => {
     if (!quote) return
 
-    // 1. Set Customer Details
+    // 1. Set Customer Details; clear previous customer for walk-in quotations
     if (quote.customerId) {
       setSelectedCustomerId(quote.customerId)
       const found = customers.find((c) => c.id === quote.customerId)
@@ -5212,17 +5228,28 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         setCustomerAddress(quote.customer.address || "")
         setCustomerEmail(quote.customer.email || "")
         if (quote.customer.priceTier) setSelectedPriceTier(Number(quote.customer.priceTier))
+      } else {
+        setCustomerSearch(quote.customerNameSnapshot || "")
+        setCustomerPhone(quote.customerContactSnapshot || "")
+        setCustomerAddress(quote.customerAddressSnapshot || "")
       }
     } else if (quote.customer?.fullName) {
+      setSelectedCustomerId("")
       setCustomerSearch(quote.customer.fullName)
       setCustomerPhone(quote.customer.mobileNumber || "")
       setCustomerAddress(quote.customer.address || "")
       setCustomerEmail(quote.customer.email || "")
+      setCustomerCompany(quote.customer.companyName || "")
       if (quote.customer.priceTier) setSelectedPriceTier(Number(quote.customer.priceTier))
     } else if (quote.customerNameSnapshot) {
+      setSelectedCustomerId("")
       setCustomerSearch(quote.customerNameSnapshot)
       setCustomerPhone(quote.customerContactSnapshot || "")
       setCustomerAddress(quote.customerAddressSnapshot || "")
+      setCustomerEmail("")
+      setCustomerCompany("")
+    } else {
+      setSelectedCustomerId("")
     }
 
     // 2. Sales Person
@@ -5947,45 +5974,105 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     })
 
     try {
+      const normalizeNameKey = (val) =>
+        String(val || "").trim().replace(/\s+/g, " ").toLowerCase()
+      const normalizePhoneKey = (val) => {
+        const digits = String(val || "").replace(/\D/g, "")
+        return !digits || /^0+$/.test(digits) ? "" : digits
+      }
+      const isBlankOrZero = (val) => {
+        const s = String(val || "").trim()
+        return !s || s === "0" || s === "-"
+      }
+      const findExactCustomerInDb = async (name, phone) => {
+        const targetName = normalizeNameKey(name)
+        const targetPhone = normalizePhoneKey(phone)
+        if (!targetName || !branchId) return null
+
+        let pool = customers
+        try {
+          const searchRes = await getCustomers({
+            branchId,
+            status: "ACTIVE",
+            search: String(name || "").trim().replace(/\s+/g, " "),
+            page: 1,
+            limit: 50,
+          })
+          const fetched = getCatalogRows(searchRes)
+          if (fetched.length > 0) pool = fetched
+        } catch {
+          // Fallback to loaded local customers if lookup fails
+        }
+
+        const sameName = pool.filter(
+          (c) => normalizeNameKey(c.fullName) === targetName
+        )
+        if (sameName.length === 0) return null
+        if (targetPhone) {
+          const exactWithPhone = sameName.find(
+            (c) => normalizePhoneKey(c.mobileNumber) === targetPhone
+          )
+          if (exactWithPhone) return exactWithPhone
+        }
+        return sameName.find((c) => !normalizePhoneKey(c.mobileNumber)) || (sameName.length === 1 && !targetPhone ? sameName[0] : null)
+      }
+
+      const normalizedEffectiveName = effectiveName.replace(/\s+/g, " ")
       let effectiveCustomerId = selectedCustomerId || undefined
+      let matchedRecord = null
 
       if (effectiveCustomerId) {
-        // Update existing customer record if other details were supplied
-        try {
-          await updateCustomerById(effectiveCustomerId, {
-            fullName: effectiveName || undefined,
-            address: effectiveAddress || null,
-            mobileNumber: effectivePhone || null,
-            companyName: effectiveCompany || null,
-            email: effectiveEmail || null,
-          })
-        } catch (updateErr) {
-          console.warn("Updating customer details failed, proceeding with sale:", updateErr)
+        matchedRecord =
+          customers.find((c) => c.id === effectiveCustomerId) ||
+          (saleCheckoutPreview?.customer?.id === effectiveCustomerId
+            ? saleCheckoutPreview.customer
+            : null)
+
+        // If the cashier changed the name (e.g. inside Checkout Preview), unlink the old customer ID
+        // so we NEVER rename an existing customer or attach the sale to the wrong customer.
+        if (
+          matchedRecord &&
+          normalizeNameKey(matchedRecord.fullName) !== normalizeNameKey(normalizedEffectiveName)
+        ) {
+          effectiveCustomerId = undefined
+          matchedRecord = null
+        } else if (matchedRecord) {
+          // Only backfill blank/placeholder contact fields; never overwrite fullName or existing data.
+          const patch = {}
+          if (isBlankOrZero(matchedRecord.address) && !isBlankOrZero(effectiveAddress)) {
+            patch.address = effectiveAddress
+          }
+          if (isBlankOrZero(matchedRecord.mobileNumber) && !isBlankOrZero(effectivePhone)) {
+            patch.mobileNumber = effectivePhone
+          }
+          if (isBlankOrZero(matchedRecord.companyName) && !isBlankOrZero(effectiveCompany)) {
+            patch.companyName = effectiveCompany
+          }
+          if (isBlankOrZero(matchedRecord.email) && !isBlankOrZero(effectiveEmail)) {
+            patch.email = effectiveEmail
+          }
+          if (Object.keys(patch).length > 0) {
+            try {
+              await updateCustomerById(effectiveCustomerId, patch)
+            } catch (updateErr) {
+              console.warn("Backfilling customer details failed, proceeding with sale:", updateErr)
+            }
+          }
         }
-      } else {
-        // Check if existing customer matches by name
-        const existingMatch = customers.find(
-          (c) => c.fullName?.trim().toLowerCase() === effectiveName.toLowerCase()
-        )
+      }
+
+      if (!effectiveCustomerId) {
+        const existingMatch = await findExactCustomerInDb(normalizedEffectiveName, effectivePhone)
         if (existingMatch?.id) {
           effectiveCustomerId = existingMatch.id
-          try {
-            await updateCustomerById(existingMatch.id, {
-              address: effectiveAddress || null,
-              mobileNumber: effectivePhone || null,
-              companyName: effectiveCompany || null,
-              email: effectiveEmail || null,
-            })
-          } catch (updateErr) {
-            console.warn("Updating existing customer details failed:", updateErr)
-          }
+          matchedRecord = existingMatch
         } else if (
-          effectiveName.toLowerCase() !== "walk-in" &&
-          effectiveName.toLowerCase() !== "walk-in customer"
+          normalizedEffectiveName.toLowerCase() !== "walk-in" &&
+          normalizedEffectiveName.toLowerCase() !== "walk-in customer"
         ) {
           try {
             const newCustRes = await createCustomer({
-              fullName: effectiveName,
+              fullName: normalizedEffectiveName,
               address: effectiveAddress || undefined,
               mobileNumber: effectivePhone || undefined,
               companyName: effectiveCompany || undefined,
@@ -5998,7 +6085,14 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
               effectiveCustomerId = createdCust.id
             }
           } catch (custError) {
-            console.warn("Auto-registering customer failed, continuing as walk-in:", custError)
+            if (custError?.response?.status === 409) {
+              const retryMatch = await findExactCustomerInDb(normalizedEffectiveName, effectivePhone)
+              if (retryMatch?.id) {
+                effectiveCustomerId = retryMatch.id
+              }
+            } else {
+              console.warn("Auto-registering customer failed, continuing as walk-in:", custError)
+            }
           }
         }
       }
@@ -6530,13 +6624,60 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     setIsCreatingQuotation(true)
 
     try {
+      const normalizeNameKey = (val) =>
+        String(val || "").trim().replace(/\s+/g, " ").toLowerCase()
+      const normalizePhoneKey = (val) => {
+        const digits = String(val || "").replace(/\D/g, "")
+        return !digits || /^0+$/.test(digits) ? "" : digits
+      }
       let effectiveCustomerId = selectedCustomerId || undefined
-      const trimmedCustomerName = customerSearch.trim()
+      const trimmedCustomerName = customerSearch.trim().replace(/\s+/g, " ")
+
+      if (effectiveCustomerId) {
+        const selectedRecord = customers.find((c) => c.id === effectiveCustomerId)
+        if (
+          selectedRecord &&
+          normalizeNameKey(selectedRecord.fullName) !== normalizeNameKey(trimmedCustomerName)
+        ) {
+          effectiveCustomerId = undefined
+        }
+      }
+
+      const lookupExactQuoteCustomer = async () => {
+        const targetName = normalizeNameKey(trimmedCustomerName)
+        const targetPhone = normalizePhoneKey(customerPhone)
+        if (!targetName || !branchId) return null
+
+        let pool = customers
+        try {
+          const searchRes = await getCustomers({
+            branchId,
+            status: "ACTIVE",
+            search: trimmedCustomerName,
+            page: 1,
+            limit: 50,
+          })
+          const fetched = getCatalogRows(searchRes)
+          if (fetched.length > 0) pool = fetched
+        } catch {
+          // Fallback to local list
+        }
+
+        const sameName = pool.filter(
+          (c) => normalizeNameKey(c.fullName) === targetName
+        )
+        if (sameName.length === 0) return null
+        if (targetPhone) {
+          const exactWithPhone = sameName.find(
+            (c) => normalizePhoneKey(c.mobileNumber) === targetPhone
+          )
+          if (exactWithPhone) return exactWithPhone
+        }
+        return sameName.find((c) => !normalizePhoneKey(c.mobileNumber)) || (sameName.length === 1 && !targetPhone ? sameName[0] : null)
+      }
 
       if (!effectiveCustomerId && trimmedCustomerName) {
-        const existingMatch = customers.find(
-          (c) => c.fullName?.trim().toLowerCase() === trimmedCustomerName.toLowerCase()
-        )
+        const existingMatch = await lookupExactQuoteCustomer()
         if (existingMatch?.id) {
           effectiveCustomerId = existingMatch.id
         }
@@ -6563,7 +6704,14 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
             loadCustomers()
           }
         } catch (custErr) {
-          console.warn("Auto-registering customer for quotation failed, proceeding:", custErr)
+          if (custErr?.response?.status === 409) {
+            const retryMatch = await lookupExactQuoteCustomer()
+            if (retryMatch?.id) {
+              effectiveCustomerId = retryMatch.id
+            }
+          } else {
+            console.warn("Auto-registering customer for quotation failed, proceeding:", custErr)
+          }
         }
       }
 
@@ -8105,10 +8253,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                     onChange={(event) => {
                       const val = event.target.value.slice(0, 300)
                       setCustomerSearch(val)
+                      setSelectedCustomerId("")
                       setIsCustomerDropdownOpen(true)
-                      if (!val.trim()) {
-                        setSelectedCustomerId("")
-                      }
                     }}
                     onFocus={() => setIsCustomerDropdownOpen(true)}
                     placeholder="Type customer name (e.g. Juan Dela Cruz) *required…"

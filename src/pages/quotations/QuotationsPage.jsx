@@ -1476,14 +1476,77 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
     setBuilderMessage("")
 
     try {
+      const normalizeNameKey = (val) =>
+        String(val || "").trim().replace(/\s+/g, " ").toLowerCase()
+      const normalizePhoneKey = (val) => {
+        const digits = String(val || "").replace(/\D/g, "")
+        return !digits || /^0+$/.test(digits) ? "" : digits
+      }
+
+      const trimmedCustomerName = customerSearch.trim().replace(/\s+/g, " ")
       let effectiveCustomerId = selectedCustomerId || undefined
 
-      // Auto create customer record if walk-in typed with phone/address
-      if (!effectiveCustomerId && customerSearch.trim()) {
+      if (effectiveCustomerId) {
+        const selectedRecord = customers.find((c) => c.id === effectiveCustomerId)
+        if (
+          selectedRecord &&
+          normalizeNameKey(selectedRecord.fullName) !== normalizeNameKey(trimmedCustomerName)
+        ) {
+          effectiveCustomerId = undefined
+        }
+      }
+
+      const lookupExactCustomer = async () => {
+        const targetName = normalizeNameKey(trimmedCustomerName)
+        const targetPhone = normalizePhoneKey(customerPhone)
+        if (!targetName || !branchId) return null
+
+        let pool = customers
+        try {
+          const searchRes = await getCustomers({
+            branchId,
+            status: "ACTIVE",
+            search: trimmedCustomerName,
+            page: 1,
+            limit: 50,
+          })
+          const fetched = getCatalogRows(searchRes)
+          if (fetched.length > 0) pool = fetched
+        } catch {
+          // Fallback to loaded list
+        }
+
+        const sameName = pool.filter(
+          (c) => normalizeNameKey(c.fullName) === targetName
+        )
+        if (sameName.length === 0) return null
+        if (targetPhone) {
+          const exactWithPhone = sameName.find(
+            (c) => normalizePhoneKey(c.mobileNumber) === targetPhone
+          )
+          if (exactWithPhone) return exactWithPhone
+        }
+        return sameName.find((c) => !normalizePhoneKey(c.mobileNumber)) || (sameName.length === 1 && !targetPhone ? sameName[0] : null)
+      }
+
+      if (!effectiveCustomerId && trimmedCustomerName) {
+        const existingMatch = await lookupExactCustomer()
+        if (existingMatch?.id) {
+          effectiveCustomerId = existingMatch.id
+        }
+      }
+
+      // Auto create customer record only when no matching customer exists in this branch
+      if (
+        !effectiveCustomerId &&
+        trimmedCustomerName &&
+        trimmedCustomerName.toLowerCase() !== "walk-in" &&
+        trimmedCustomerName.toLowerCase() !== "walk-in customer"
+      ) {
         try {
           const custRes = await createCustomer({
             branchId,
-            fullName: customerSearch.trim(),
+            fullName: trimmedCustomerName,
             mobileNumber: customerPhone.trim() || undefined,
             address: customerAddress.trim() || undefined,
             email: customerEmail.trim() || undefined,
@@ -1493,8 +1556,13 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
             effectiveCustomerId = custRes.data.id
             loadCustomers()
           }
-        } catch {
-          // ignore
+        } catch (custErr) {
+          if (custErr?.response?.status === 409) {
+            const retryMatch = await lookupExactCustomer()
+            if (retryMatch?.id) {
+              effectiveCustomerId = retryMatch.id
+            }
+          }
         }
       }
 
@@ -1756,8 +1824,8 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
                   onChange={(e) => {
                     const val = e.target.value.slice(0, 300)
                     setCustomerSearch(val)
+                    setSelectedCustomerId("")
                     setIsCustomerDropdownOpen(true)
-                    if (!val.trim()) setSelectedCustomerId("")
                   }}
                   onFocus={() => setIsCustomerDropdownOpen(true)}
                   placeholder="Type customer name (e.g. Juan Dela Cruz) *required…"
