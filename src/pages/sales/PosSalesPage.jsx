@@ -1173,32 +1173,131 @@ function SaleDetailDialog({
   onRefreshSale = null,
 }) {
   const [swapSerialItem, setSwapSerialItem] = useState(null)
-  const [targetNewSerial, setTargetNewSerial] = useState("")
+  const [selectedSwapIds, setSelectedSwapIds] = useState([])
+  const [newSerialBySaleItemId, setNewSerialBySaleItemId] = useState({})
+  const [swapSearchText, setSwapSearchText] = useState("")
   const [swapReason, setSwapReason] = useState("")
   const [isSwapping, setIsSwapping] = useState(false)
   const [swapError, setSwapError] = useState("")
 
+  const closeSwapModal = () => {
+    setSwapSerialItem(null)
+    setSelectedSwapIds([])
+    setNewSerialBySaleItemId({})
+    setSwapSearchText("")
+    setSwapReason("")
+    setSwapError("")
+  }
+
+  const openSwapModal = (groupedItem) => {
+    const entries =
+      Array.isArray(groupedItem.serialEntries) && groupedItem.serialEntries.length > 0
+        ? groupedItem.serialEntries
+        : (groupedItem.serialNumbers || []).map((sn) => ({
+            saleItemId: groupedItem.rawItem?.id || groupedItem.id,
+            serialNumber: sn,
+          }))
+
+    setSwapSerialItem({
+      itemName: groupedItem.description,
+      serialEntries: entries,
+    })
+    setSelectedSwapIds(entries.length === 1 ? [entries[0].saleItemId] : [])
+    setNewSerialBySaleItemId({})
+    setSwapSearchText("")
+    setSwapReason("")
+    setSwapError("")
+  }
+
+  const toggleSwapSelection = (saleItemId) => {
+    setSelectedSwapIds((prev) =>
+      prev.includes(saleItemId)
+        ? prev.filter((id) => id !== saleItemId)
+        : [...prev, saleItemId]
+    )
+    setSwapError("")
+  }
+
   const handleExecuteSwapSerial = async () => {
-    if (!targetNewSerial.trim()) {
-      setSwapError("Please enter the physical serial number.")
+    if (!swapSerialItem) return
+    const selectedEntries = (swapSerialItem.serialEntries || []).filter((entry) =>
+      selectedSwapIds.includes(entry.saleItemId)
+    )
+
+    if (selectedEntries.length === 0) {
+      setSwapError("Please select at least one serial number to swap.")
       return
     }
+
+    const plannedSwaps = []
+    const seenNewSerials = new Set()
+
+    for (const entry of selectedEntries) {
+      const nextSerial = String(newSerialBySaleItemId[entry.saleItemId] || "").trim()
+      if (!nextSerial) {
+        setSwapError(`Please enter the new physical serial number for ${entry.serialNumber}.`)
+        return
+      }
+      if (nextSerial.toLowerCase() === String(entry.serialNumber || "").trim().toLowerCase()) {
+        setSwapError(`New serial for ${entry.serialNumber} must be different from the current serial.`)
+        return
+      }
+      const normKey = nextSerial.toLowerCase()
+      if (seenNewSerials.has(normKey)) {
+        setSwapError(`Duplicate new serial number entered: ${nextSerial}`)
+        return
+      }
+      seenNewSerials.add(normKey)
+      plannedSwaps.push({
+        saleItemId: entry.saleItemId,
+        currentSerial: entry.serialNumber,
+        newSerialNumber: nextSerial,
+      })
+    }
+
     setIsSwapping(true)
     setSwapError("")
+    const completedIds = []
+
     try {
-      await swapSaleSerial(sale.id, {
-        saleItemId: swapSerialItem.saleItemId,
-        newSerialNumber: targetNewSerial.trim(),
-        reason: swapReason.trim() || undefined,
-      })
-      setSwapSerialItem(null)
-      setTargetNewSerial("")
-      setSwapReason("")
+      for (const task of plannedSwaps) {
+        try {
+          await swapSaleSerial(sale.id, {
+            saleItemId: task.saleItemId,
+            newSerialNumber: task.newSerialNumber,
+            reason: swapReason.trim() || undefined,
+          })
+          completedIds.push(task.saleItemId)
+        } catch (err) {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            "Failed to swap serial number."
+          if (completedIds.length > 0) {
+            const remainingEntries = (swapSerialItem.serialEntries || []).filter(
+              (entry) => !completedIds.includes(entry.saleItemId)
+            )
+            setSwapSerialItem((prev) =>
+              prev ? { ...prev, serialEntries: remainingEntries } : null
+            )
+            setSelectedSwapIds((prev) => prev.filter((id) => !completedIds.includes(id)))
+            if (onRefreshSale) {
+              onRefreshSale()
+            }
+            setSwapError(
+              `${completedIds.length} serial(s) swapped, but failed on ${task.currentSerial} -> ${task.newSerialNumber}: ${msg}`
+            )
+          } else {
+            setSwapError(`${task.currentSerial} -> ${task.newSerialNumber}: ${msg}`)
+          }
+          return
+        }
+      }
+
+      closeSwapModal()
       if (onRefreshSale) {
         onRefreshSale()
       }
-    } catch (err) {
-      setSwapError(err?.response?.data?.message || err?.message || "Failed to swap serial number.")
     } finally {
       setIsSwapping(false)
     }
@@ -1692,20 +1791,11 @@ function SaleDetailDialog({
                                 {!isCheckoutPreview && sale.status === "COMPLETED" ? (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setSwapSerialItem({
-                                        saleItemId: item.rawItem?.id || item.id,
-                                        currentSerial: item.serialNumbers[0],
-                                        itemName: item.description,
-                                      })
-                                      setTargetNewSerial("")
-                                      setSwapReason("")
-                                      setSwapError("")
-                                    }}
+                                    onClick={() => openSwapModal(item)}
                                     className="rounded px-1.5 py-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 hover:bg-amber-100 transition print:hidden cursor-pointer"
                                     title="Physical serial mismatch? Click to swap/correct serial number"
                                   >
-                                    Swap Serial
+                                    Swap Serial{item.serialNumbers.length > 1 ? ` (${item.serialNumbers.length})` : ""}
                                   </button>
                                 ) : null}
                               </div>
@@ -1992,72 +2082,196 @@ function SaleDetailDialog({
 
         {swapSerialItem ? (
           <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4">
-            <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-4">
+            <div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div>
+                <div className="min-w-0 pr-3">
                   <h3 className="text-sm font-black text-slate-900">Correct / Swap Serial Number</h3>
-                  <p className="text-xs text-slate-500 truncate max-w-xs">{swapSerialItem.itemName}</p>
+                  <p className="text-xs text-slate-500 truncate">{swapSerialItem.itemName}</p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setSwapSerialItem(null); setSwapError(""); }}
-                  className="text-slate-400 hover:text-slate-700 p-1"
+                  onClick={closeSwapModal}
+                  className="text-slate-400 hover:text-slate-700 p-1 shrink-0"
                 >
                   <X size={16} />
                 </button>
               </div>
 
-              <div className="space-y-3 text-xs">
-                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-200">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Current Serial in System</span>
-                  <span className="font-mono font-bold text-rose-700">{swapSerialItem.currentSerial}</span>
-                </div>
+              {(() => {
+                const allEntries = swapSerialItem.serialEntries || []
+                const query = swapSearchText.trim().toLowerCase()
+                const visibleEntries = query
+                  ? allEntries.filter((entry) =>
+                      String(entry.serialNumber || "").toLowerCase().includes(query)
+                    )
+                  : allEntries
+                const allSelected =
+                  allEntries.length > 0 && selectedSwapIds.length === allEntries.length
+                const readyCount = allEntries.filter(
+                  (entry) =>
+                    selectedSwapIds.includes(entry.saleItemId) &&
+                    String(newSerialBySaleItemId[entry.saleItemId] || "").trim().length > 0
+                ).length
 
-                <label className="block">
-                  <span className="text-[11px] font-bold text-slate-700 block">Physical Serial Number (To Assign) *</span>
-                  <input
-                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[var(--color-maroon)]"
-                    onChange={(e) => setTargetNewSerial(e.target.value)}
-                    placeholder="Scan or type physical serial barcode..."
-                    value={targetNewSerial}
-                    autoFocus
-                  />
-                </label>
+                return (
+                  <div className="space-y-3 text-xs">
+                    {allEntries.length > 1 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 border border-slate-200">
+                        <div>
+                          <span className="text-[11px] font-bold text-slate-700">
+                            Select serial(s) to swap ({selectedSwapIds.length} of {allEntries.length} selected)
+                          </span>
+                          <p className="text-[10px] text-slate-500">
+                            Check the serials you want to replace, then scan or type each new serial (even if not in system yet).
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSwapIds(allSelected ? [] : allEntries.map((e) => e.saleItemId))
+                              setSwapError("")
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            {allSelected ? "Clear All" : `Select All (${allEntries.length})`}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
 
-                <label className="block">
-                  <span className="text-[11px] font-bold text-slate-700 block">Reason for Correction (Optional)</span>
-                  <input
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-[var(--color-maroon)]"
-                    onChange={(e) => setSwapReason(e.target.value)}
-                    placeholder="e.g. Accidental wrong box handed out physically"
-                    value={swapReason}
-                  />
-                </label>
+                    {allEntries.length > 5 ? (
+                      <div className="relative">
+                        <Search
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                          size={14}
+                        />
+                        <input
+                          type="text"
+                          value={swapSearchText}
+                          onChange={(e) => setSwapSearchText(e.target.value)}
+                          placeholder="Filter current serials..."
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs outline-none focus:bg-white focus:border-[var(--color-maroon)]"
+                        />
+                      </div>
+                    ) : null}
 
-                {swapError ? (
-                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs font-semibold text-rose-700">
-                    {swapError}
+                    <div className="max-h-[42vh] overflow-y-auto space-y-2 pr-1">
+                      {visibleEntries.map((entry, idx) => {
+                        const isChecked = selectedSwapIds.includes(entry.saleItemId)
+                        const inputVal = newSerialBySaleItemId[entry.saleItemId] || ""
+                        return (
+                          <div
+                            key={entry.saleItemId}
+                            className={`rounded-xl border p-2.5 transition ${
+                              isChecked
+                                ? "border-amber-300 bg-amber-50/40"
+                                : "border-slate-200 bg-slate-50/60"
+                            }`}
+                          >
+                            <label className="flex items-center gap-2.5 cursor-pointer">
+                              {allEntries.length > 1 ? (
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleSwapSelection(entry.saleItemId)}
+                                  className="h-4 w-4 rounded border-slate-300 accent-[var(--color-maroon)] cursor-pointer"
+                                />
+                              ) : null}
+                              <div className="min-w-0 flex-1">
+                                <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                                  Current Serial {allEntries.length > 1 ? `#${idx + 1}` : "in System"}
+                                </span>
+                                <span className="font-mono font-bold text-rose-700 break-all">
+                                  {entry.serialNumber}
+                                </span>
+                              </div>
+                            </label>
+
+                            {isChecked ? (
+                              <div className="mt-2 pl-0 sm:pl-6">
+                                <span className="text-[10px] font-bold uppercase text-slate-600 block">
+                                  New Physical Serial Number *
+                                </span>
+                                <input
+                                  data-swap-input-id={entry.saleItemId}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[var(--color-maroon)]"
+                                  onChange={(e) => {
+                                    setNewSerialBySaleItemId((prev) => ({
+                                      ...prev,
+                                      [entry.saleItemId]: e.target.value,
+                                    }))
+                                    setSwapError("")
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault()
+                                      const checkedIds = allEntries
+                                        .filter((it) => selectedSwapIds.includes(it.saleItemId))
+                                        .map((it) => it.saleItemId)
+                                      const nextIdx = checkedIds.indexOf(entry.saleItemId) + 1
+                                      if (nextIdx > 0 && nextIdx < checkedIds.length) {
+                                        const nextEl = document.querySelector(
+                                          `[data-swap-input-id="${checkedIds[nextIdx]}"]`
+                                        )
+                                        if (nextEl) nextEl.focus()
+                                      }
+                                    }
+                                  }}
+                                  placeholder="Scan or type new physical serial (accepted even if not in system)..."
+                                  value={inputVal}
+                                  autoFocus={allEntries.length === 1}
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-slate-700 block">
+                        Reason for Correction (Optional)
+                      </span>
+                      <input
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-[var(--color-maroon)]"
+                        onChange={(e) => setSwapReason(e.target.value)}
+                        placeholder="e.g. Accidental wrong box handed out physically"
+                        value={swapReason}
+                      />
+                    </label>
+
+                    {swapError ? (
+                      <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs font-semibold text-rose-700">
+                        {swapError}
+                      </div>
+                    ) : null}
+
+                    <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={closeSwapModal}
+                        disabled={isSwapping}
+                        className="rounded-xl border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSwapping || selectedSwapIds.length === 0 || readyCount < selectedSwapIds.length}
+                        onClick={handleExecuteSwapSerial}
+                        className="rounded-xl bg-[var(--color-maroon)] px-4 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSwapping
+                          ? "Swapping..."
+                          : selectedSwapIds.length > 1
+                            ? `Confirm Serial Swap (${selectedSwapIds.length})`
+                            : "Confirm Serial Swap"}
+                      </button>
+                    </div>
                   </div>
-                ) : null}
-              </div>
-
-              <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
-                <button
-                  type="button"
-                  onClick={() => { setSwapSerialItem(null); setSwapError(""); }}
-                  className="rounded-xl border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={isSwapping || !targetNewSerial.trim()}
-                  onClick={handleExecuteSwapSerial}
-                  className="rounded-xl bg-[var(--color-maroon)] px-4 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  {isSwapping ? "Swapping..." : "Confirm Serial Swap"}
-                </button>
-              </div>
+                )
+              })()}
             </div>
           </div>
         ) : null}
@@ -11670,6 +11884,17 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           }}
           onCancelSale={() => {}}
           onClose={() => setCompletedSale(null)}
+          onRefreshSale={async () => {
+            if (completedSale?.id) {
+              try {
+                const res = await getSaleById(completedSale.id)
+                setCompletedSale(res?.data || res)
+                loadSales()
+              } catch {
+                // ignore
+              }
+            }
+          }}
           onReturnItems={() => {}}
           sale={completedSale}
           title="Warranty Receipt · Customer Copy"

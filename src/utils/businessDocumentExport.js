@@ -1126,6 +1126,10 @@ export function groupReceiptItems(items = [], options = {}) {
       }
       if (serial && !existing.serialNumbers.includes(serial)) {
         existing.serialNumbers.push(serial)
+        existing.serialEntries.push({
+          saleItemId: item.id,
+          serialNumber: serial,
+        })
       }
     } else {
       const newGroup = {
@@ -1138,6 +1142,9 @@ export function groupReceiptItems(items = [], options = {}) {
         lineTotal,
         returnedQuantity: returnedQty,
         serialNumbers: serial ? [serial] : [],
+        serialEntries: serial
+          ? [{ saleItemId: item.id, serialNumber: serial }]
+          : [],
         rawItem: item,
         availableStock,
       }
