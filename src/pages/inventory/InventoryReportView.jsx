@@ -173,9 +173,17 @@ export default function InventoryReportView({
           page: serialPage,
           limit: 100,
         })
-        const list = Array.isArray(response?.data) ? response.data : []
+        const serialResult = response?.data || {}
+        const list = Array.isArray(serialResult.data)
+          ? serialResult.data
+          : Array.isArray(response?.data)
+            ? response.data
+            : []
         allSerials = allSerials.concat(list)
-        serialTotalPages = Math.max(1, Number(response?.pagination?.totalPages || 1))
+        serialTotalPages = Math.max(
+          1,
+          Number(serialResult.pagination?.totalPages || response?.pagination?.totalPages || 1)
+        )
         serialPage += 1
       } while (serialPage <= serialTotalPages && serialPage <= 50)
       setRawSerials(allSerials)
@@ -186,7 +194,13 @@ export default function InventoryReportView({
         page: 1,
         limit: 100,
       })
-      setRawMovements(Array.isArray(movementResponse?.data) ? movementResponse.data : [])
+      const movementResult = movementResponse?.data || {}
+      const movementList = Array.isArray(movementResult.data)
+        ? movementResult.data
+        : Array.isArray(movementResponse?.data)
+          ? movementResponse.data
+          : []
+      setRawMovements(movementList)
     } catch (err) {
       console.error("Failed to load inventory report data:", err)
       setFetchError(err?.message || "Failed to load inventory reports.")
@@ -212,7 +226,8 @@ export default function InventoryReportView({
       const unitMarkup = Math.max(0, srp - costPrice)
       const markupPercent = costPrice > 0 ? (unitMarkup / costPrice) * 100 : 0
 
-      const totalValuationCost = avail * costPrice
+      const totalValuationCost =
+        it.totalCostValuation != null ? Number(it.totalCostValuation) : avail * costPrice
       const totalValuationSrp = avail * srp
       const projectedGrossProfit = totalValuationSrp - totalValuationCost
 
