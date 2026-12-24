@@ -1468,7 +1468,7 @@ function CustomersPage({ initialContext, selectedBranch, user }) {
   const [customers, setCustomers] = useState([])
   const [pagination, setPagination] = useState(null)
   const [searchText, setSearchText] = useState(initialContext?.search || "")
-  const [statusFilter, setStatusFilter] = useState("")
+  const [statusFilter, setStatusFilter] = useState("ACTIVE")
   const [page, setPage] = useState(1)
 
   useEffect(() => {
