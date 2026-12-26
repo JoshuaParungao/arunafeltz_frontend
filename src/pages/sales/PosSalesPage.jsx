@@ -5522,12 +5522,6 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       }
     }
 
-    const hasCustomer = Boolean(selectedCustomerId || customerSearch.trim())
-    if (!hasCustomer) {
-      customerInputRef.current?.focus()
-      return "Customer name is required before proceeding. Please enter or select a customer."
-    }
-
     const serialIds = new Set()
     const customSerials = new Set()
     const batchQuantities = new Map()
@@ -5949,12 +5943,6 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       overrideCustomerDetails?.customerEmail ?? customerEmail
     ).trim()
 
-    if (!effectiveName) {
-      setCheckoutMessage("Customer name is required before completing the sale.")
-      customerInputRef.current?.focus()
-      return
-    }
-
     if (!selectedSalesPersonId) {
       setCheckoutMessage("Please select a sales person before completing the sale.")
       salesPersonInputRef.current?.focus()
@@ -6061,7 +6049,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         }
       }
 
-      if (!effectiveCustomerId) {
+      if (!effectiveCustomerId && normalizedEffectiveName) {
         const existingMatch = await findExactCustomerInDb(normalizedEffectiveName, effectivePhone)
         if (existingMatch?.id) {
           effectiveCustomerId = existingMatch.id
@@ -6544,12 +6532,6 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
   const openCartPreview = () => {
     if (cart.length === 0) return
-    const hasCustomer = Boolean(selectedCustomerId || customerSearch.trim())
-    if (!hasCustomer) {
-      setCheckoutMessage("Customer name is required before previewing quotation. Please enter or select a customer.")
-      customerInputRef.current?.focus()
-      return
-    }
     if (!selectedSalesPersonId) {
       setCheckoutMessage("Please select a sales person before previewing quotation.")
       salesPersonInputRef.current?.focus()
@@ -6604,12 +6586,6 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
   const submitQuotation = async () => {
     if (cart.length === 0 || isCreatingQuotation || !branchId) return
-    const hasCustomer = Boolean(selectedCustomerId || customerSearch.trim())
-    if (!hasCustomer) {
-      setCheckoutMessage("Customer name is required before creating a quotation. Please enter or select a customer.")
-      customerInputRef.current?.focus()
-      return
-    }
     if (!selectedSalesPersonId) {
       setCheckoutMessage("Please select a sales person before creating a quotation.")
       salesPersonInputRef.current?.focus()
@@ -8246,8 +8222,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                     aria-label="Search or enter customer name"
                     maxLength={300}
                     className={`w-full rounded-xl border bg-slate-50/50 py-1.5 pl-3 pr-8 text-xs font-medium outline-none transition focus:bg-white ${
-                      !selectedCustomerId && !customerSearch.trim() && checkoutMessage?.includes("Customer name is required")
-                        ? "border-red-400 focus:border-red-500"
+                      isInHouseCheckout && !selectedCustomerId
+                        ? "border-amber-400 focus:border-amber-500"
                         : "border-slate-200 focus:border-[var(--color-maroon)]"
                     }`}
                     onChange={(event) => {
@@ -8257,7 +8233,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                       setIsCustomerDropdownOpen(true)
                     }}
                     onFocus={() => setIsCustomerDropdownOpen(true)}
-                    placeholder="Type customer name (e.g. Juan Dela Cruz) *required…"
+                    placeholder="Customer name (optional — leave blank for Walk-in)…"
                     value={customerSearch}
                   />
                   {customerSearch.trim() ? (
@@ -9954,15 +9930,15 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                 </div>
               </div>
 
-              {cart.length > 0 && !selectedCustomerId && !customerSearch.trim() ? (
+              {cart.length > 0 && isInHouseCheckout && !selectedCustomerId ? (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
-                  <span>⚠️ Customer name is required to complete sale.</span>
+                  <span>⚠️ Select an active customer for an in-house installment account.</span>
                   <button
                     type="button"
                     onClick={() => customerInputRef.current?.focus()}
                     className="font-bold text-[var(--color-maroon)] underline shrink-0"
                   >
-                    Enter Name ↑
+                    Select Customer ↑
                   </button>
                 </div>
               ) : null}

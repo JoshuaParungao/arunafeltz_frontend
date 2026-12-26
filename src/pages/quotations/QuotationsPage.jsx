@@ -1368,12 +1368,6 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
       }
     }
 
-    if (!selectedCustomerId && !customerSearch.trim()) {
-      setBuilderMessage("Customer name is required before generating quotation.")
-      customerInputRef.current?.focus()
-      return
-    }
-
     if (!selectedSalesPersonId) {
       setBuilderMessage("Please select a sales person before previewing quotation.")
       return
@@ -1392,7 +1386,7 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
         : new Date().toISOString(),
       branch: selectedBranch || user?.branch || { name: branchName },
       customer: activeCustomer || {
-        fullName: customerSearch.trim(),
+        fullName: customerSearch.trim() || "Walk-in Customer",
         mobileNumber: customerPhone.trim() || undefined,
         address: customerAddress.trim() || undefined,
         email: customerEmail.trim() || undefined,
@@ -1459,12 +1453,6 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
         setBuilderMessage(pcBuildCheck.summaryMessage)
         return
       }
-    }
-
-    if (!selectedCustomerId && !customerSearch.trim()) {
-      setBuilderMessage("Customer name is required.")
-      customerInputRef.current?.focus()
-      return
     }
 
     if (!selectedSalesPersonId) {
@@ -1816,11 +1804,7 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
                   ref={customerInputRef}
                   aria-label="Customer Name"
                   maxLength={300}
-                  className={`w-full rounded-xl border bg-slate-50/50 py-2 pl-3 pr-8 text-xs font-medium outline-none transition focus:bg-white ${
-                    !selectedCustomerId && !customerSearch.trim() && builderMessage?.includes("Customer")
-                      ? "border-red-400 focus:border-red-500"
-                      : "border-slate-200 focus:border-[var(--color-maroon)]"
-                  }`}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2 pl-3 pr-8 text-xs font-medium outline-none transition focus:border-[var(--color-maroon)] focus:bg-white"
                   onChange={(e) => {
                     const val = e.target.value.slice(0, 300)
                     setCustomerSearch(val)
@@ -1828,7 +1812,7 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
                     setIsCustomerDropdownOpen(true)
                   }}
                   onFocus={() => setIsCustomerDropdownOpen(true)}
-                  placeholder="Type customer name (e.g. Juan Dela Cruz) *required…"
+                  placeholder="Customer name (optional — leave blank for Walk-in)…"
                   value={customerSearch}
                 />
 
@@ -2619,19 +2603,6 @@ export default function QuotationsPage({ onNavigate, selectedBranch, user }) {
 
             {/* Right Column (7 cols): Messages & Action Buttons */}
             <div className="lg:col-span-7 min-w-0 space-y-3">
-              {cart.length > 0 && !selectedCustomerId && !customerSearch.trim() ? (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
-                  <span>⚠️ Customer name is required to create a quotation.</span>
-                  <button
-                    type="button"
-                    onClick={() => customerInputRef.current?.focus()}
-                    className="font-bold text-[var(--color-maroon)] underline shrink-0 cursor-pointer"
-                  >
-                    Enter Name ↑
-                  </button>
-                </div>
-              ) : null}
-
               {builderMessage ? (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-xs font-bold text-rose-800 flex items-center gap-1.5">
                   <CircleAlert size={14} className="shrink-0" />

@@ -3309,10 +3309,6 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
       setErrorMessage("Base service charge must be a valid non-negative amount.")
       return
     }
-    if (!createForm.customerId && !createForm.customerNameSnapshot?.trim()) {
-      setErrorMessage("Please enter a customer name.")
-      return
-    }
 
     const isBackjob = createForm.intakeType === "BACKJOB"
     const backjobSourceJob = isBackjob
@@ -4598,7 +4594,7 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
 
                 <div className="grid gap-3 sm:grid-cols-3 items-start">
                   <div className="relative sm:col-span-1" ref={customerDropdownRef}>
-                    <Field label="Customer Name *">
+                    <Field label="Customer Name (optional — Walk-in if blank)">
                       <div className="relative">
                         <input
                           ref={customerInputRef}
@@ -4616,7 +4612,7 @@ export default function ServicesPage({ onNavigate, selectedBranch, user }) {
                             }))
                           }}
                           onFocus={() => setIsCustomerDropdownOpen(true)}
-                          placeholder="e.g. Juan dela Cruz..."
+                          placeholder="Leave blank for Walk-in Customer…"
                           value={createForm.customerNameSnapshot}
                         />
                         {createForm.customerNameSnapshot ? (
