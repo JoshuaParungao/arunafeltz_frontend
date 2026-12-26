@@ -38,6 +38,7 @@ import { exportReportExcel, printReport } from "../../utils/businessDocumentExpo
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 import AccountsReceivableModal from "./AccountsReceivableModal"
 import CustomerStatementOfAccountModal from "./CustomerStatementOfAccountModal"
+import { cleanUserNotes } from "../services/serviceJobForms"
 
 const CUSTOMER_MANAGER_ROLES = new Set([
   USER_ROLES.SUPER_OWNER,
@@ -959,12 +960,15 @@ function ServiceJobHistory({ data, onViewJob }) {
                 <span className="text-slate-700">{job.diagnosis}</span>
               </div>
             ) : null}
-            {job.serviceNotes ? (
-              <div className="sm:col-span-2">
-                <span className="font-bold text-slate-400 uppercase text-[9px] block">Service Notes:</span>
-                <span className="text-slate-700">{job.serviceNotes}</span>
-              </div>
-            ) : null}
+            {(() => {
+              const readableNotes = cleanUserNotes(job.serviceNotes)
+              return readableNotes ? (
+                <div className="sm:col-span-2">
+                  <span className="font-bold text-slate-400 uppercase text-[9px] block">Service Notes:</span>
+                  <span className="text-slate-700 whitespace-pre-line">{readableNotes}</span>
+                </div>
+              ) : null
+            })()}
           </div>
 
           {Array.isArray(job.payments) && job.payments.length > 0 ? (
@@ -1361,7 +1365,7 @@ function CustomerDetailModal({
 
       {previewJob ? (
         <JobOrderReceiptModal
-          job={previewJob}
+          job={previewJob.customer ? previewJob : { ...previewJob, customer }}
           jobId={previewJob.id}
           onClose={() => setPreviewJob(null)}
         />
@@ -1370,7 +1374,7 @@ function CustomerDetailModal({
       {previewQuotation ? (
         <QuotationDetailDialog
           onClose={() => setPreviewQuotation(null)}
-          quotation={previewQuotation}
+          quotation={previewQuotation.customer ? previewQuotation : { ...previewQuotation, customer }}
         />
       ) : null}
 

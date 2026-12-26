@@ -24,7 +24,13 @@ export default function JobOrderReceiptModal({
   }, [onClose])
 
   useEffect(() => {
-    if (!initialJob || (!initialJob.assignedTechnician && !initialJob.serviceDoneBy && targetJobId)) {
+    const isMissingReceiptDetails =
+      !initialJob ||
+      (!initialJob.customer && !initialJob.customerNameSnapshot) ||
+      !initialJob.branch ||
+      (!initialJob.assignedTechnician && !initialJob.serviceDoneBy)
+
+    if (isMissingReceiptDetails) {
       if (targetJobId) {
         let active = true
         setIsLoading(true)
