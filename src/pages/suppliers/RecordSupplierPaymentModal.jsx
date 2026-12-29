@@ -36,7 +36,7 @@ export default function RecordSupplierPaymentModal({
   selectedBranch,
   user,
 }) {
-  const branchId = selectedBranch?.id || user?.branchId || user?.branch?.id || item?.branch?.id || ""
+  const branchId = item?.branch?.id || selectedBranch?.id || user?.branchId || user?.branch?.id || ""
 
   const totalAmount = Number(item?.amount || 0)
   const totalPaid = Number(item?.paid || 0)
@@ -58,20 +58,41 @@ export default function RecordSupplierPaymentModal({
   useEffect(() => {
     let isMounted = true
     async function fetchBoxes() {
-      if (!branchId) return
+      if (!branchId) {
+        if (isMounted) {
+          setCashBoxes([])
+          setCashBoxId("")
+        }
+        return
+      }
       setIsLoadingBoxes(true)
       try {
-        const res = await getCashBoxes({ branchId })
-        const list = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []
+        const res = await getCashBoxes({ branchId, status: "ACTIVE", limit: 50 })
+        const list = Array.isArray(res?.data?.data)
+          ? res.data.data
+          : Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res)
+              ? res
+              : []
         const activeBoxes = list.filter((b) => b.status === "ACTIVE")
         if (isMounted) {
           setCashBoxes(activeBoxes)
-          if (activeBoxes.length > 0) {
-            setCashBoxId(activeBoxes[0].id)
-          }
+          setCashBoxId((current) =>
+            activeBoxes.some((b) => b.id === current) ? current : (activeBoxes[0]?.id || "")
+          )
         }
       } catch (err) {
         console.error("Failed to load cash boxes:", err)
+        if (isMounted) {
+          setCashBoxes([])
+          setCashBoxId("")
+          setErrorMessage(
+            err?.response?.data?.error?.message ||
+              err?.response?.data?.message ||
+              "Unable to load active Cash Registers or Vaults for this branch."
+          )
+        }
       } finally {
         if (isMounted) setIsLoadingBoxes(false)
       }
@@ -388,7 +409,7 @@ export default function RecordSupplierPaymentModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || (isCash && isInsufficientCash) || parsedAmount <= 0}
+              disabled={isSubmitting || (isCash && (!cashBoxId || isInsufficientCash)) || parsedAmount <= 0}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-maroon)] bg-[var(--color-maroon)] px-5 py-2 text-xs font-black text-white hover:opacity-95 transition shadow-sm disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? (
