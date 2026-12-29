@@ -4738,23 +4738,81 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         }
       }
 
-      const response = await getSales({
+      const SALES_FETCH_LIMIT = 100
+      const MAX_FETCH_PAGES = 50
+      const FETCH_CONCURRENCY = 4
+      const baseQuery = {
         branchId,
-        page: salesPage,
-        limit: 20,
+        limit: SALES_FETCH_LIMIT,
         search: salesSearch.trim() || undefined,
         status: salesStatus || undefined,
         paymentStatus: paymentStatus || undefined,
         priceTier: selectedPriceTiers.length > 0 ? selectedPriceTiers.join(",") : undefined,
         startDate: queryStartDate,
         endDate: queryEndDate,
+      }
+
+      const firstResponse = await getSales({
+        ...baseQuery,
+        page: 1,
       })
       if (requestId !== salesRequestIdRef.current) return
 
-      const result = getSaleListResult(response)
-      setSales(result.rows)
-      setSalesMeta(result.meta)
-      if (result.rows.length === 0) setSalesMessage("No sales match the current filters.")
+      const firstResult = getSaleListResult(firstResponse)
+      const firstMeta = firstResult.meta || {}
+      const totalRecords = Number(firstMeta.total ?? firstResult.rows.length)
+      const serverTotalPages = Math.max(
+        Number(firstMeta.totalPages || Math.ceil(totalRecords / SALES_FETCH_LIMIT) || 1),
+        1
+      )
+      const pagesToFetch = Math.min(serverTotalPages, MAX_FETCH_PAGES)
+      const isTruncated = serverTotalPages > MAX_FETCH_PAGES
+
+      const rowsById = new Map()
+      firstResult.rows.forEach((row) => {
+        if (row?.id) rowsById.set(row.id, row)
+      })
+      let combinedRows = firstResult.rows.slice()
+
+      if (pagesToFetch > 1) {
+        for (let startPage = 2; startPage <= pagesToFetch; startPage += FETCH_CONCURRENCY) {
+          const batchPages = []
+          for (let p = startPage; p < startPage + FETCH_CONCURRENCY && p <= pagesToFetch; p += 1) {
+            batchPages.push(p)
+          }
+
+          const batchResponses = await Promise.all(
+            batchPages.map((p) => getSales({ ...baseQuery, page: p }))
+          )
+          if (requestId !== salesRequestIdRef.current) return
+
+          batchResponses.forEach((res) => {
+            const pageResult = getSaleListResult(res)
+            pageResult.rows.forEach((row) => {
+              if (row?.id) {
+                if (!rowsById.has(row.id)) {
+                  rowsById.set(row.id, row)
+                  combinedRows.push(row)
+                }
+              } else {
+                combinedRows.push(row)
+              }
+            })
+          })
+        }
+      }
+
+      setSales(combinedRows)
+      setSalesMeta({
+        ...firstMeta,
+        page: 1,
+        limit: SALES_FETCH_LIMIT,
+        total: totalRecords,
+        loadedTotal: combinedRows.length,
+        totalPages: serverTotalPages,
+        truncated: isTruncated,
+      })
+      if (combinedRows.length === 0) setSalesMessage("No sales match the current filters.")
     } catch (error) {
       if (requestId !== salesRequestIdRef.current) return
       setSales([])
@@ -4763,7 +4821,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     } finally {
       if (requestId === salesRequestIdRef.current) setIsLoadingSales(false)
     }
-  }, [branchId, paymentStatus, selectedPriceTiers, salesPage, salesSearch, salesStatus, dateFilterPeriod, customDateFrom, customDateTo])
+  }, [branchId, paymentStatus, selectedPriceTiers, salesSearch, salesStatus, dateFilterPeriod, customDateFrom, customDateTo])
 
   const filteredTierSummary = useMemo(() => {
     let tierUnits = 0
@@ -7513,8 +7571,6 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     [cart],
   )
 
-  const totalPages = salesMeta?.totalPages || 1
-
   const filteredSalesByDate = useMemo(() => {
     if (dateFilterPeriod === "ALL") return sales
 
@@ -8082,6 +8138,23 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     })
     return rows
   }, [filteredSalesByDate, salesCategory, paymentMethodFilter, totalComputation, selectedPriceTiers, subCategories.markup])
+
+  const SALES_TABLE_PAGE_SIZE = 20
+  const ITEMS_TABLE_PAGE_SIZE = 50
+  const activeSalesListCount = itemsViewMode === "ITEMS" ? itemSalesRows.length : displayedSales.length
+  const activeSalesPageSize = itemsViewMode === "ITEMS" ? ITEMS_TABLE_PAGE_SIZE : SALES_TABLE_PAGE_SIZE
+  const activeSalesTotalPages = Math.max(Math.ceil(activeSalesListCount / activeSalesPageSize), 1)
+  const safeSalesPage = Math.min(Math.max(salesPage, 1), activeSalesTotalPages)
+
+  const paginatedDisplayedSales = displayedSales.slice(
+    (safeSalesPage - 1) * SALES_TABLE_PAGE_SIZE,
+    safeSalesPage * SALES_TABLE_PAGE_SIZE
+  )
+
+  const paginatedItemSalesRows = itemSalesRows.slice(
+    (safeSalesPage - 1) * ITEMS_TABLE_PAGE_SIZE,
+    safeSalesPage * ITEMS_TABLE_PAGE_SIZE
+  )
 
   return (
     <div className="min-w-0 space-y-4">
@@ -11154,6 +11227,17 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         </div>
 
         {historyTab === "SALES" ? (
+          !isLoadingSales && salesMeta?.truncated ? (
+            <div className="mx-3 mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+              <AlertCircle size={14} className="shrink-0 text-amber-600" />
+              <span>
+                Showing first {salesMeta.loadedTotal?.toLocaleString("en-PH")} of {salesMeta.total?.toLocaleString("en-PH")} receipts. Select a shorter date range for complete totals.
+              </span>
+            </div>
+          ) : null
+        ) : null}
+
+        {historyTab === "SALES" ? (
           isLoadingSales ? (
             <div className="flex items-center justify-center gap-2 p-8 text-xs font-bold text-slate-400"><LoaderCircle className="animate-spin" size={16} />Loading sales…</div>
           ) : sales.length === 0 ? (
@@ -11204,7 +11288,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {itemSalesRows.map((row) => (
+                        {paginatedItemSalesRows.map((row) => (
                           <tr className="hover:bg-slate-50/50 transition" key={row.id}>
                             <td className="px-4 py-3">
                               <p className="font-mono font-bold text-slate-900">{row.receiptCode}</p>
@@ -11261,7 +11345,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
                   {/* Mobile View for Items Sold */}
                   <div className="grid gap-2.5 p-3 lg:hidden text-xs">
-                    {itemSalesRows.map((row) => (
+                    {paginatedItemSalesRows.map((row) => (
                       <article className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs" key={row.id}>
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -11318,7 +11402,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {displayedSales.map((sale) => (
+                        {paginatedDisplayedSales.map((sale) => (
                           <tr className="hover:bg-slate-50/50 transition" key={sale.id}>
                             <td className="px-4 py-3">
                               <p className="font-mono font-bold text-slate-900">{sale.receiptCode}</p>
@@ -11550,7 +11634,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
                   {/* Mobile View for Receipts */}
                   <div className="grid gap-2.5 p-3 lg:hidden text-xs">
-                    {displayedSales.map((sale) => {
+                    {paginatedDisplayedSales.map((sale) => {
                       const salePartsTotal = (sale.items || [])
                         .filter((it) => {
                           const d = String(it.description || "").toLowerCase()
@@ -11969,22 +12053,27 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
         {/* Pagination Footer */}
         {historyTab === "SALES" ? (
-          !isLoadingSales && sales.length > 0 ? (
+          !isLoadingSales && activeSalesListCount > 0 ? (
             <footer className="flex items-center justify-between border-t border-slate-200 bg-slate-50/75 p-3 text-xs text-slate-500">
-              <p>Page {salesMeta?.page || salesPage} of {totalPages} · {salesMeta?.total ?? sales.length} sale(s)</p>
+              <p>
+                Page {safeSalesPage} of {activeSalesTotalPages} · {activeSalesListCount} {itemsViewMode === "ITEMS" ? "item row(s)" : "sale(s)"}
+                {salesMeta?.total && salesMeta.total > displayedSales.length && itemsViewMode !== "ITEMS"
+                  ? ` (of ${salesMeta.total} total loaded)`
+                  : ""}
+              </p>
               <div className="flex gap-1.5">
                 <button
                   className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 disabled:opacity-30"
-                  disabled={salesPage <= 1}
-                  onClick={() => setSalesPage((current) => Math.max(1, current - 1))}
+                  disabled={safeSalesPage <= 1}
+                  onClick={() => setSalesPage((current) => Math.max(1, Math.min(current, activeSalesTotalPages) - 1))}
                   type="button"
                 >
                   <ChevronLeft size={16} />
                 </button>
                 <button
                   className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 disabled:opacity-30"
-                  disabled={salesPage >= totalPages}
-                  onClick={() => setSalesPage((current) => current + 1)}
+                  disabled={safeSalesPage >= activeSalesTotalPages}
+                  onClick={() => setSalesPage((current) => Math.min(activeSalesTotalPages, current + 1))}
                   type="button"
                 >
                   <ChevronRight size={16} />

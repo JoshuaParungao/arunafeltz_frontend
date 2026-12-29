@@ -12,6 +12,7 @@ import {
   Eye,
   FileSpreadsheet,
   PackageCheck,
+  Plus,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -708,6 +709,10 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
   const [transferOutProofPhoto, setTransferOutProofPhoto] = useState("")
   const [transferOutItems, setTransferOutItems] = useState([])
   const [transferOutSelectedSerials, setTransferOutSelectedSerials] = useState({})
+  const [transferOutNewSerials, setTransferOutNewSerials] = useState({})
+  const [transferOutSerialInputs, setTransferOutSerialInputs] = useState({})
+  const [transferOutSerialFeedback, setTransferOutSerialFeedback] = useState({})
+  const [transferOutError, setTransferOutError] = useState("")
   const [isSubmittingTransferOut, setIsSubmittingTransferOut] = useState(false)
 
   // Lightbox for proof photos
@@ -1405,12 +1410,20 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
       setTransferOutTarget(detail)
       setTransferOutItems(itemsWithSerials)
       const initialSelected = {}
+      const initialNewSerials = {}
+      const initialSerialInputs = {}
+      const initialSerialFeedback = {}
       itemsWithSerials.forEach((it) => {
-        initialSelected[it.stockTransferItemId] = (it.availableSerials || [])
-          .slice(0, it.requiredQuantity)
-          .map((s) => s.id)
+        initialSelected[it.stockTransferItemId] = []
+        initialNewSerials[it.stockTransferItemId] = []
+        initialSerialInputs[it.stockTransferItemId] = ""
+        initialSerialFeedback[it.stockTransferItemId] = null
       })
       setTransferOutSelectedSerials(initialSelected)
+      setTransferOutNewSerials(initialNewSerials)
+      setTransferOutSerialInputs(initialSerialInputs)
+      setTransferOutSerialFeedback(initialSerialFeedback)
+      setTransferOutError("")
       setTransferOutMethod(detail.fulfillmentMethod || "DELIVERY")
       setTransferOutCourier("")
       setTransferOutTrackingNo("")
@@ -1430,21 +1443,93 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
     }
   }
 
+  const handleAddOrSelectTransferOutSerial = (line) => {
+    const itemKey = line.stockTransferItemId
+    const raw = String(transferOutSerialInputs[itemKey] || "").trim()
+    if (!raw) return
+
+    const normalized = raw.toLowerCase()
+    const selectedIds = transferOutSelectedSerials[itemKey] || []
+    const newSerials = transferOutNewSerials[itemKey] || []
+    const available = line.availableSerials || []
+    const totalPicked = selectedIds.length + newSerials.length
+
+    const existingMatch = available.find(
+      (s) => String(s.serialNumber || "").trim().toLowerCase() === normalized
+    )
+
+    if (existingMatch && selectedIds.includes(existingMatch.id)) {
+      setTransferOutSerialFeedback((prev) => ({
+        ...prev,
+        [itemKey]: { type: "warning", message: `"${existingMatch.serialNumber}" is already selected.` },
+      }))
+      return
+    }
+
+    if (newSerials.some((sn) => String(sn).trim().toLowerCase() === normalized)) {
+      setTransferOutSerialFeedback((prev) => ({
+        ...prev,
+        [itemKey]: { type: "warning", message: `"${raw}" is already added as a new serial.` },
+      }))
+      return
+    }
+
+    if (totalPicked >= line.requiredQuantity) {
+      setTransferOutSerialFeedback((prev) => ({
+        ...prev,
+        [itemKey]: {
+          type: "warning",
+          message: `All ${line.requiredQuantity} required serial(s) are already assigned. Unselect one first to replace it.`,
+        },
+      }))
+      return
+    }
+
+    if (existingMatch) {
+      setTransferOutSelectedSerials((prev) => ({
+        ...prev,
+        [itemKey]: [...(prev[itemKey] || []), existingMatch.id],
+      }))
+      setTransferOutSerialFeedback((prev) => ({
+        ...prev,
+        [itemKey]: { type: "success", message: `Selected existing serial: ${existingMatch.serialNumber}` },
+      }))
+    } else {
+      setTransferOutNewSerials((prev) => ({
+        ...prev,
+        [itemKey]: [...(prev[itemKey] || []), raw],
+      }))
+      setTransferOutSerialFeedback((prev) => ({
+        ...prev,
+        [itemKey]: {
+          type: "new",
+          message: `Added "${raw}" as a new/unlisted serial (will be registered in source branch on dispatch).`,
+        },
+      }))
+    }
+
+    setTransferOutSerialInputs((prev) => ({ ...prev, [itemKey]: "" }))
+    setTransferOutError("")
+  }
+
   const handleConfirmTransferOut = async (event) => {
     if (event) event.preventDefault()
     if (!transferOutTarget) return
 
     for (const it of transferOutItems) {
       const selected = transferOutSelectedSerials[it.stockTransferItemId] || []
-      if (selected.length !== it.requiredQuantity) {
-        setErrorMessage(
-          `Item "${it.itemName}" requires ${it.requiredQuantity} serial(s). You selected ${selected.length}.`
-        )
+      const newSerials = transferOutNewSerials[it.stockTransferItemId] || []
+      const totalAssigned = selected.length + newSerials.length
+      if (totalAssigned !== it.requiredQuantity) {
+        const msg = `Item "${it.itemName}" requires ${it.requiredQuantity} serial(s). You assigned ${totalAssigned} (${selected.length} existing, ${newSerials.length} new).`
+        setTransferOutError(msg)
+        setErrorMessage(msg)
         return
       }
     }
 
     setIsSubmittingTransferOut(true)
+    setTransferOutError("")
     setErrorMessage("")
     setSuccessMessage("")
 
@@ -1455,13 +1540,11 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
           : [transferOutPickupPerson.trim(), transferOutPickupContact.trim()].filter(Boolean)
       const fulfillmentReference = refParts.join(" - ")
 
-      const itemsPayload = Object.entries(transferOutSelectedSerials).map(
-        ([stockTransferItemId, serialIds]) => ({
-          stockTransferItemId,
-          serialIds,
-          newSerialNumbers: [],
-        })
-      )
+      const itemsPayload = transferOutItems.map((it) => ({
+        stockTransferItemId: it.stockTransferItemId,
+        serialIds: transferOutSelectedSerials[it.stockTransferItemId] || [],
+        newSerialNumbers: transferOutNewSerials[it.stockTransferItemId] || [],
+      }))
 
       const payload = {
         fulfillmentMethod: transferOutMethod,
@@ -1483,11 +1566,12 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
       if (selectedTransfer?.id === transferOutTarget.id) setSelectedTransfer(updated)
       await loadTransfers()
     } catch (error) {
-      setErrorMessage(
+      const msg =
         error?.response?.data?.error?.message ||
           error?.message ||
           "Could not process transfer out."
-      )
+      setTransferOutError(msg)
+      setErrorMessage(msg)
     } finally {
       setIsSubmittingTransferOut(false)
     }
@@ -2406,6 +2490,13 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
 
             <form onSubmit={handleConfirmTransferOut}>
               <div className="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+                {transferOutError ? (
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] font-medium text-rose-800">
+                    <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600" />
+                    <span>{transferOutError}</span>
+                  </div>
+                ) : null}
+
                 {/* Step 1: Serials or Non-serialized Items Summary */}
                 {transferOutItems.length > 0 ? (
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
@@ -2413,71 +2504,191 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
                       <p className="text-[11px] font-bold text-slate-900 uppercase tracking-wider">
                         Step 1: Serial Number Assignment (Required before dispatch)
                       </p>
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        Select existing or scan/type unlisted serials
+                      </span>
                     </div>
 
                     {transferOutItems.map((line) => {
-                      const selected = transferOutSelectedSerials[line.stockTransferItemId] || []
+                      const itemKey = line.stockTransferItemId
+                      const selected = transferOutSelectedSerials[itemKey] || []
+                      const newSerials = transferOutNewSerials[itemKey] || []
+                      const inputVal = transferOutSerialInputs[itemKey] || ""
+                      const feedback = transferOutSerialFeedback[itemKey]
+                      const totalAssigned = selected.length + newSerials.length
                       const available = line.availableSerials || []
+                      const query = inputVal.trim().toLowerCase()
+                      const filteredAvailable = query
+                        ? available.filter((s) => String(s.serialNumber || "").toLowerCase().includes(query))
+                        : available
+
                       return (
-                        <div key={line.stockTransferItemId} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-                          <div className="flex justify-between items-center text-xs">
+                        <div key={itemKey} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+                          <div className="flex flex-wrap justify-between items-center gap-2 text-xs">
                             <div>
                               <span className="font-bold text-slate-900">{line.itemName}</span>
                               {line.itemCode ? <span className="ml-1 text-[10px] text-slate-500 font-mono">({line.itemCode})</span> : null}
                             </div>
-                            <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                              selected.length === line.requiredQuantity
-                                ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                : "bg-amber-100 text-amber-800 border border-amber-300"
-                            }`}>
-                              Selected: {selected.length} / {line.requiredQuantity}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {totalAssigned > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTransferOutSelectedSerials((prev) => ({ ...prev, [itemKey]: [] }))
+                                    setTransferOutNewSerials((prev) => ({ ...prev, [itemKey]: [] }))
+                                    setTransferOutSerialFeedback((prev) => ({ ...prev, [itemKey]: null }))
+                                    setTransferOutError("")
+                                  }}
+                                  className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 transition"
+                                >
+                                  Clear
+                                </button>
+                              ) : null}
+                              <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                                totalAssigned === line.requiredQuantity
+                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                  : "bg-amber-100 text-amber-800 border border-amber-300"
+                              }`}>
+                                Selected: {totalAssigned} / {line.requiredQuantity}
+                              </span>
+                            </div>
                           </div>
 
+                          {/* Scan / Type Serial Input (supports selecting existing OR adding unlisted serials) */}
+                          <div className="space-y-1.5">
+                            <div className="flex gap-1.5">
+                              <div className="relative flex-1">
+                                <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                  type="text"
+                                  value={inputVal}
+                                  onChange={(e) => {
+                                    setTransferOutSerialInputs((prev) => ({ ...prev, [itemKey]: e.target.value }))
+                                    if (feedback) {
+                                      setTransferOutSerialFeedback((prev) => ({ ...prev, [itemKey]: null }))
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault()
+                                      e.stopPropagation()
+                                      handleAddOrSelectTransferOutSerial(line)
+                                    }
+                                  }}
+                                  placeholder="Scan or type serial number (selects existing or adds unlisted)..."
+                                  className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-2.5 py-1.5 font-mono text-[11px] text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleAddOrSelectTransferOutSerial(line)}
+                                disabled={!inputVal.trim()}
+                                className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0"
+                              >
+                                <Plus size={12} /> Add / Select
+                              </button>
+                            </div>
+                            {feedback ? (
+                              <p className={`text-[10px] font-semibold ${
+                                feedback.type === "success"
+                                  ? "text-emerald-700"
+                                  : feedback.type === "new"
+                                    ? "text-blue-700"
+                                    : "text-amber-700"
+                              }`}>
+                                {feedback.message}
+                              </p>
+                            ) : null}
+                          </div>
+
+                          {/* Newly Added / Unlisted Serials (not yet encoded in source branch) */}
+                          {newSerials.length > 0 ? (
+                            <div className="space-y-1">
+                              <p className="text-[10px] font-semibold text-blue-700">
+                                New / Unlisted Serial(s) to register on dispatch ({newSerials.length}):
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {newSerials.map((sn) => (
+                                  <button
+                                    key={sn}
+                                    type="button"
+                                    onClick={() => {
+                                      setTransferOutNewSerials((prev) => ({
+                                        ...prev,
+                                        [itemKey]: (prev[itemKey] || []).filter((itemSn) => itemSn !== sn),
+                                      }))
+                                      setTransferOutError("")
+                                    }}
+                                    title="Click to remove"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 text-white border border-blue-600 px-2 py-1 font-mono text-[11px] font-bold shadow-2xs hover:bg-blue-700 transition"
+                                  >
+                                    <span className="text-[9px] uppercase tracking-wide bg-white/20 rounded px-1">New</span>
+                                    {sn}
+                                    <X size={11} />
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+
                           {available.length === 0 ? (
-                            <p className="text-[11px] text-rose-600 italic">
-                              No available serial numbers in the source branch for this item.
+                            <p className="text-[11px] text-slate-500 italic">
+                              No existing serial numbers in source branch yet. Use the box above to scan or type serial numbers manually.
                             </p>
                           ) : (
                             <div>
                               <p className="text-[10px] font-semibold text-slate-500 mb-1">
-                                Click the serial number(s) to dispatch:
+                                Available serial number(s) in system ({filteredAvailable.length}{query ? ` of ${available.length}` : ""}) — click to select/unselect:
                               </p>
-                              <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1">
-                                {available.map((s) => {
-                                  const isChecked = selected.includes(s.id)
-                                  return (
-                                    <button
-                                      key={s.id}
-                                      type="button"
-                                      onClick={() => {
-                                        if (isChecked) {
-                                          setTransferOutSelectedSerials((prev) => ({
-                                            ...prev,
-                                            [line.stockTransferItemId]: (prev[line.stockTransferItemId] || []).filter((id) => id !== s.id),
-                                          }))
-                                        } else {
-                                          if (selected.length >= line.requiredQuantity) {
-                                            return
+                              {filteredAvailable.length === 0 ? (
+                                <p className="text-[11px] text-slate-500 italic py-1">
+                                  No matching serial in list — press Enter or click &quot;Add / Select&quot; to add &quot;{inputVal.trim()}&quot; as a new serial.
+                                </p>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1">
+                                  {filteredAvailable.map((s) => {
+                                    const isChecked = selected.includes(s.id)
+                                    return (
+                                      <button
+                                        key={s.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setTransferOutError("")
+                                          if (isChecked) {
+                                            setTransferOutSelectedSerials((prev) => ({
+                                              ...prev,
+                                              [itemKey]: (prev[itemKey] || []).filter((id) => id !== s.id),
+                                            }))
+                                          } else {
+                                            if (totalAssigned >= line.requiredQuantity) {
+                                              setTransferOutSerialFeedback((prev) => ({
+                                                ...prev,
+                                                [itemKey]: {
+                                                  type: "warning",
+                                                  message: `All ${line.requiredQuantity} required serial(s) are already assigned. Unselect one first.`,
+                                                },
+                                              }))
+                                              return
+                                            }
+                                            setTransferOutSelectedSerials((prev) => ({
+                                              ...prev,
+                                              [itemKey]: [...(prev[itemKey] || []), s.id],
+                                            }))
                                           }
-                                          setTransferOutSelectedSerials((prev) => ({
-                                            ...prev,
-                                            [line.stockTransferItemId]: [...(prev[line.stockTransferItemId] || []), s.id],
-                                          }))
-                                        }
-                                      }}
-                                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] font-bold border transition ${
-                                        isChecked
-                                          ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
-                                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                                      }`}
-                                    >
-                                      {isChecked ? <Check size={11} /> : null}
-                                      {s.serialNumber}
-                                    </button>
-                                  )
-                                })}
-                              </div>
+                                        }}
+                                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] font-bold border transition ${
+                                          isChecked
+                                            ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
+                                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {isChecked ? <Check size={11} /> : null}
+                                        {s.serialNumber}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
