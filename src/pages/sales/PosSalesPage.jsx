@@ -775,6 +775,49 @@ function hasCashPayment(sale) {
   return !isOnlineSale(sale) && !isChequeSale(sale) && !sale.creditAccount && Number(sale.amountPaid || 0) > 0
 }
 
+function formatPaymentMethodName(method) {
+  const m = String(method || "").toUpperCase()
+  if (m === "GCASH") return "GCash"
+  if (m === "BANK_TRANSFER") return "Bank Transfer"
+  if (m === "CASH") return "Cash"
+  if (m === "CARD") return "Card"
+  if (m === "CHEQUE") return "Cheque"
+  if (m === "CREDIT") return "Credit"
+  if (m === "MAYA" || m === "PAYMAYA") return "Maya"
+  if (m === "OTHER") return "Other"
+  return formatStatus(method || "CASH")
+}
+
+function getSalePaymentMethodLabel(sale) {
+  if (!sale) return "Cash"
+  if (sale.creditAccount) {
+    return formatStatus(sale.creditAccount.provider || sale.paymentMethod || "CREDIT_CARD")
+  }
+  const payments = Array.isArray(sale.payments) ? sale.payments : []
+  if (payments.length > 0) {
+    const labels = payments
+      .map((p) => {
+        const m = String(p?.paymentMethod || "").toUpperCase()
+        if (m === "OTHER") {
+          const text = `${p?.remarks || ""} ${p?.referenceNo || ""}`.toLowerCase()
+          if (text.includes("maya") || text.includes("paymaya")) return "Maya"
+          if (text.includes("gcash")) return "GCash"
+          if (text.includes("bank") || text.includes("transfer")) return "Bank Transfer"
+        }
+        return formatPaymentMethodName(p?.paymentMethod || "CASH")
+      })
+      .filter(Boolean)
+    const uniqueLabels = [...new Set(labels)]
+    if (uniqueLabels.length > 0) {
+      return uniqueLabels.join(", ")
+    }
+  }
+  if (sale.paymentMethod) {
+    return formatPaymentMethodName(sale.paymentMethod)
+  }
+  return "Cash"
+}
+
 const ERROR_CODE_TRANSLATIONS = {
   CASH_SOURCE_CONFLICT: "A cash register conflict occurred while recording this payment.",
   STAFF_CUSTOM_PRICE_NOT_ALLOWED: "Custom pricing is not permitted for staff accounts.",
@@ -7103,7 +7146,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ["Receipt Code", (row) => row.receiptCode || "—"],
         ["Date & Time", (row) => (row.saleDate || row.createdAt) ? new Date(row.saleDate || row.createdAt).toLocaleString("en-PH") : "—"],
         ["Customer Name", (row) => row.customer?.fullName || "Walk-in Customer"],
-        ["Payment Method", (row) => row.creditAccount ? formatStatus(row.creditAccount.provider) : formatStatus(row.paymentMethod || "CASH")],
+        ["Payment Method", (row) => getSalePaymentMethodLabel(row)],
         ["Financing Term", (row) => row.creditAccount?.term ? formatStatus(row.creditAccount.term) : "—"],
         ["Items Count", (row) => (row.items || []).length],
         ["Subtotal", (row) => Number(row.subtotal || 0)],
@@ -7173,7 +7216,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ["Customer Name", (row) => row.customer?.fullName || "Walk-in Customer"],
         ["Status", (row) => formatStatus(row.status)],
         ["Items Count", (row) => (row.items || []).length],
-        ["Grand Total", (row) => `₱${formatMoney(row.grandTotal || 0)}`],
+        ["Grand Total", (row) => formatMoney(row.grandTotal || 0)],
         ["Prepared By", (row) => row.preparedBy?.fullName || row.cashier?.fullName || row.preparedBy?.username || "—"],
         ["Service Done By", (row) => row.serviceDoneBy?.fullName || "—"],
         ["Remarks", (row) => row.remarks || "—"],
@@ -7191,7 +7234,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ],
         totals: [
           ["Total Quotations", String(quotations.length)],
-          ["Combined Grand Total", `₱${formatMoney(quotations.reduce((sum, q) => sum + Number(q.grandTotal || 0), 0))}`],
+          ["Combined Grand Total", formatMoney(quotations.reduce((sum, q) => sum + Number(q.grandTotal || 0), 0))],
         ],
       })
     } else if (itemsViewMode === "ITEMS") {
@@ -7223,10 +7266,10 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ["Category", (row) => row.isService ? "Service" : row.isPart ? "Service Part" : "Item"],
         ["Price Tier", (row) => row.priceTier ? `Tier ${row.priceTier} (${TIER_LABELS[row.priceTier] || `Price ${row.priceTier}`})` : (row.isService ? "Service" : "—")],
         ["Quantity", (row) => row.quantity],
-        ["Unit Cost", (row) => `₱${formatMoney(row.unitCost)}`],
-        ["Unit Selling Price", (row) => `₱${formatMoney(row.unitPrice)}`],
-        ["Mark-up", (row) => `₱${formatMoney(row.lineMarkup)}`],
-        ["Line Total", (row) => `₱${formatMoney(row.lineTotal)}`],
+        ["Unit Cost", (row) => formatMoney(row.unitCost)],
+        ["Unit Selling Price", (row) => formatMoney(row.unitPrice)],
+        ["Mark-up", (row) => formatMoney(row.lineMarkup)],
+        ["Line Total", (row) => formatMoney(row.lineTotal)],
       ]
 
       const totalItemsRevenue = itemSalesRows.reduce((sum, r) => sum + Number(r.lineTotal || 0), 0)
@@ -7252,10 +7295,10 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ],
         totals: [
           ["Total Units Sold", String(totalItemsQty)],
-          ["Total Revenue", `₱${formatMoney(totalItemsRevenue)}`],
-          ["Total Cost of Goods", `₱${formatMoney(totalItemsCost)}`],
-          ["Total Mark-up", `₱${formatMoney(totalItemsMarkup)}`],
-          ["Total Gross Profit", `₱${formatMoney(totalItemsProfit)}`],
+          ["Total Revenue", formatMoney(totalItemsRevenue)],
+          ["Total Cost of Goods", formatMoney(totalItemsCost)],
+          ["Total Mark-up", formatMoney(totalItemsMarkup)],
+          ["Total Gross Profit", formatMoney(totalItemsProfit)],
         ],
       })
     } else {
@@ -7362,15 +7405,15 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         ["Receipt Code", (row) => row.receiptCode || "—"],
         ["Date & Time", (row) => (row.saleDate || row.createdAt) ? new Date(row.saleDate || row.createdAt).toLocaleString("en-PH") : "—"],
         ["Customer Name", (row) => row.customer?.fullName || "Walk-in Customer"],
-        ["Payment Method", (row) => row.creditAccount ? formatStatus(row.creditAccount.provider) : formatStatus(row.paymentMethod || "CASH")],
+        ["Payment Method", (row) => getSalePaymentMethodLabel(row)],
         ["Financing Term", (row) => row.creditAccount?.term ? formatStatus(row.creditAccount.term) : "—"],
         ["Items Count", (row) => (row.items || []).length],
-        ["Mark-up", (row) => `₱${formatMoney(getSaleReceiptComputed(row).saleMarkupTotal)}`],
-        ["Interest Charge", (row) => `₱${formatMoney(getSaleReceiptComputed(row).saleInterest)}`],
-        ["Computed Total", (row) => `₱${formatMoney(getSaleReceiptComputed(row).computedReceiptTotal)}`],
-        ["Original Grand Total", (row) => `₱${formatMoney(row.creditAccount?.regularPriceTotalAmount || row.grandTotal || 0)}`],
-        ["Amount Paid", (row) => `₱${formatMoney(row.amountPaid || 0)}`],
-        ["Balance (AR)", (row) => `₱${formatMoney(getSaleReceiptComputed(row).effectiveBal)}`],
+        ["Mark-up", (row) => formatMoney(getSaleReceiptComputed(row).saleMarkupTotal)],
+        ["Interest Charge", (row) => formatMoney(getSaleReceiptComputed(row).saleInterest)],
+        ["Computed Total", (row) => formatMoney(getSaleReceiptComputed(row).computedReceiptTotal)],
+        ["Original Grand Total", (row) => formatMoney(row.creditAccount?.regularPriceTotalAmount || row.grandTotal || 0)],
+        ["Amount Paid", (row) => formatMoney(row.amountPaid || 0)],
+        ["Balance (AR)", (row) => formatMoney(getSaleReceiptComputed(row).effectiveBal)],
         ["Sales Agent / Cashier", (row) => row.cashier?.fullName || row.cashier?.username || "—"],
         ["Status", (row) => formatStatus(row.status)],
       ]
@@ -7391,17 +7434,17 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
           ["Matching Receipts", String(displayedSales.length)],
         ],
         totals: [
-          ["Computed Total Gross Sales", `₱${formatMoney(detailedMetrics.computedGrandTotal)}`],
+          ["Computed Total Gross Sales", formatMoney(detailedMetrics.computedGrandTotal)],
           ...(detailedMetrics.totalRefundedAmount > 0
-            ? [["Total Refunded (Excluded)", `₱${formatMoney(detailedMetrics.totalRefundedAmount)}`]]
+            ? [["Total Refunded (Excluded)", formatMoney(detailedMetrics.totalRefundedAmount)]]
             : []),
-          ["Raw Total Gross Sales", `₱${formatMoney(detailedMetrics.kabuuangSale)}`],
-          ["Items Gross Sales", `₱${formatMoney(detailedMetrics.effectiveItemsRevenue)}`],
-          ["Services & Labor Revenue", `₱${formatMoney(detailedMetrics.serviceRevenue)}`],
-          ["Cash in Drawer", `₱${formatMoney(detailedMetrics.totalPhysicalCash)}`],
-          ["Online Payments (GCash/Maya/Bank)", `₱${formatMoney(detailedMetrics.totalOnlinePayments)}`],
-          ["AR Balance", `₱${formatMoney(detailedMetrics.totalArBalance)}`],
-          ["Total Business Gross Profit", `₱${formatMoney(detailedMetrics.overallGrossProfit)}`],
+          ["Raw Total Gross Sales", formatMoney(detailedMetrics.kabuuangSale)],
+          ["Items Gross Sales", formatMoney(detailedMetrics.effectiveItemsRevenue)],
+          ["Services & Labor Revenue", formatMoney(detailedMetrics.serviceRevenue)],
+          ["Cash in Drawer", formatMoney(detailedMetrics.totalPhysicalCash)],
+          ["Online Payments (GCash/Maya/Bank)", formatMoney(detailedMetrics.totalOnlinePayments)],
+          ["AR Balance", formatMoney(detailedMetrics.totalArBalance)],
+          ["Total Business Gross Profit", formatMoney(detailedMetrics.overallGrossProfit)],
         ],
       })
     }
