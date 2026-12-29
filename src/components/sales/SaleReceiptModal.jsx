@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
-import { AlertCircle, Download, LoaderCircle, Printer, X } from "lucide-react"
-import { getSaleById } from "../../features/sales/sales.api"
+import { AlertCircle, Download, EyeOff, LoaderCircle, Printer, X } from "lucide-react"
+import { excludeTestSale, getSaleById } from "../../features/sales/sales.api"
+import { getUser } from "../../lib/sessionStorage"
 import { exportWarrantyReceiptPdf, groupReceiptItems, printWarrantyReceipt } from "../../utils/businessDocumentExport"
 import { getBranchAddress, getBranchContact } from "../../constants/branchDefaults"
 
@@ -65,10 +66,36 @@ const DEFAULT_TERM_RATES = {
   TERM_24M: 0.78,
 }
 
-export default function SaleReceiptModal({ sale: initialSale, saleId, onClose }) {
+export default function SaleReceiptModal({ sale: initialSale, saleId, onClose, onExcluded }) {
   const [sale, setSale] = useState(initialSale || null)
   const [isLoading, setIsLoading] = useState(!initialSale && Boolean(saleId))
   const [errorMessage, setErrorMessage] = useState("")
+  const [showExcludeConfirm, setShowExcludeConfirm] = useState(false)
+  const [excludeReason, setExcludeReason] = useState("Test / sample entry")
+  const [isExcluding, setIsExcluding] = useState(false)
+  const currentUser = getUser()
+  const canExcludeTest = currentUser?.role === "SUPER_OWNER" && sale?.status === "CANCELLED"
+
+  const handleExcludeTest = async () => {
+    if (!sale?.id || isExcluding) return
+    setIsExcluding(true)
+    setErrorMessage("")
+    try {
+      const res = await excludeTestSale(sale.id, {
+        reason: excludeReason.trim() || "Test / sample entry",
+      })
+      onExcluded?.(res?.data || res)
+      onClose()
+    } catch (err) {
+      setErrorMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Failed to hide cancelled test entry."
+      )
+    } finally {
+      setIsExcluding(false)
+    }
+  }
 
   const targetSaleId = saleId || initialSale?.id
 
@@ -277,14 +304,31 @@ export default function SaleReceiptModal({ sale: initialSale, saleId, onClose })
             <span className="text-[10px] font-black uppercase tracking-wider text-[var(--color-maroon)]">
               Official Sales Document
             </span>
-            <h2 className="text-base font-black text-slate-900 leading-tight" id="sale-receipt-title">
-              Warranty Receipt #{sale?.receiptCode || "—"}
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-black text-slate-900 leading-tight" id="sale-receipt-title">
+                Warranty Receipt #{sale?.receiptCode || "—"}
+              </h2>
+              {sale?.status === "CANCELLED" ? (
+                <span className="rounded-md border border-rose-200 bg-rose-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-rose-700">
+                  Cancelled
+                </span>
+              ) : null}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {sale ? (
               <>
+                {canExcludeTest ? (
+                  <button
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 shadow-xs transition hover:bg-rose-100"
+                    onClick={() => setShowExcludeConfirm((prev) => !prev)}
+                    title="Hide this cancelled test entry and its isolated inventory logs from all app views"
+                    type="button"
+                  >
+                    <EyeOff size={14} /> Hide Test Entry
+                  </button>
+                ) : null}
                 <button
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs transition hover:bg-slate-100"
                   onClick={() => exportWarrantyReceiptPdf(sale)}
@@ -313,6 +357,46 @@ export default function SaleReceiptModal({ sale: initialSale, saleId, onClose })
             </button>
           </div>
         </header>
+
+        {canExcludeTest && showExcludeConfirm ? (
+          <div className="sale-receipt-print-actions border-b border-rose-200 bg-rose-50/90 px-6 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 text-xs">
+            <div className="flex-1 min-w-0 space-y-1">
+              <p className="font-bold text-rose-900">
+                Hide cancelled test receipt #{sale.receiptCode} from all app views?
+              </p>
+              <p className="text-[11px] text-rose-700">
+                Also hides its linked cancelled quotation and isolated zero-stock test batches, serials, and movements. Data remains safely preserved in the database.
+              </p>
+              <input
+                className="mt-1 w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-rose-400"
+                disabled={isExcluding}
+                onChange={(e) => setExcludeReason(e.target.value)}
+                placeholder="Reason (e.g., Test / sample entry)"
+                type="text"
+                value={excludeReason}
+              />
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                disabled={isExcluding}
+                onClick={() => setShowExcludeConfirm(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                disabled={isExcluding}
+                onClick={handleExcludeTest}
+                type="button"
+              >
+                {isExcluding ? <LoaderCircle className="animate-spin" size={13} /> : <EyeOff size={13} />}
+                {isExcluding ? "Hiding…" : "Confirm Hide"}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="overflow-y-auto p-6 sm:p-8 flex-1">
           {isLoading ? (

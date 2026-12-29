@@ -1358,6 +1358,10 @@ function CustomerDetailModal({
       {previewSale ? (
         <SaleReceiptModal
           onClose={() => setPreviewSale(null)}
+          onExcluded={() => {
+            setPreviewSale(null)
+            loadCustomer()
+          }}
           sale={previewSale}
           saleId={previewSale.id}
         />
