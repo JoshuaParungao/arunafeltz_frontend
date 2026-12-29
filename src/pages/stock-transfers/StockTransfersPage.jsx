@@ -856,8 +856,9 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
     setSuccessMessage("")
 
     try {
+      let response = null
       if (initiateReturnHandoverType === "DIRECT") {
-        const response = await returnBorrowTransfer(initiateReturnTarget.id, {
+        response = await returnBorrowTransfer(initiateReturnTarget.id, {
           actionType: "CONFIRM_RETURN",
           condition: initiateReturnCondition,
           replacementSerials: initiateReturnSerials,
@@ -867,7 +868,7 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
           `Stock transfer ${initiateReturnTarget.transferCode} confirmed returned. Marked as Replaced.`
         )
       } else {
-        const response = await returnBorrowTransfer(initiateReturnTarget.id, {
+        response = await returnBorrowTransfer(initiateReturnTarget.id, {
           actionType: "INITIATE_RETURN",
           condition: initiateReturnCondition,
           fulfillmentMethod: initiateReturnMethod,
@@ -964,13 +965,14 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
     setSuccessMessage("")
 
     try {
+      let response = null
       if (purchaseSettlementMode === "DIRECT") {
         if (!purchaseAmountInput || Number(purchaseAmountInput) < 0) {
           setErrorMessage("Please enter a valid payment amount.")
           setIsSubmittingInitiatePurchase(false)
           return
         }
-        const response = await returnBorrowTransfer(initiatePurchaseTarget.id, {
+        response = await returnBorrowTransfer(initiatePurchaseTarget.id, {
           actionType: "CONFIRM_PAYMENT",
           amount: Number(purchaseAmountInput),
           paymentMethod: purchaseMethodInput,
@@ -981,7 +983,7 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
           `Payment of ₱${Number(purchaseAmountInput).toLocaleString()} confirmed for ${initiatePurchaseTarget.transferCode}. Marked as Paid.`
         )
       } else {
-        const response = await returnBorrowTransfer(initiatePurchaseTarget.id, {
+        response = await returnBorrowTransfer(initiatePurchaseTarget.id, {
           actionType: "INITIATE_PURCHASE",
           remarks: initiatePurchaseRemarks,
         })
@@ -1670,14 +1672,19 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
       } while (exportPage <= totalPages)
 
       const exportColumns = [
-        ["Transfer No", (row) => row.transferNumber || "—"],
+        ["Transfer No", (row) => row.transferCode || "—"],
         ["Date Requested", (row) => row.createdAt ? formatDate(row.createdAt) : "—"],
         ["Source Branch", (row) => row.fromBranch?.name || "—"],
         ["Destination Branch", (row) => row.toBranch?.name || "—"],
         ["Status", (row) => row.status || "—"],
         ["Items Count", (row) => (row.items || []).length],
         ["Total Units", (row) => (row.items || []).reduce((s, it) => s + Number(it.quantity || 0), 0)],
-        ["Total Value", (row) => (row.items || []).reduce((s, it) => s + (Number(it.quantity || 0) * Number(it.costPrice || 0)), 0)],
+        ["Total Value", (row) => (row.items || []).reduce((s, it) => {
+          const lineTotal = it.transferAmount !== null && it.transferAmount !== undefined
+            ? Number(it.transferAmount)
+            : Number(it.quantity || 0) * Number(it.agreedTransferUnitPrice ?? it.proposedTransferUnitPrice ?? 0)
+          return s + (Number.isFinite(lineTotal) ? lineTotal : 0)
+        }, 0)],
         ["Requested By", (row) => row.requestedBy?.fullName || row.requestedBy?.username || "—"],
         ["Received By", (row) => row.receivedBy?.fullName || row.receivedBy?.username || "—"],
         ["Remarks", (row) => row.notes || row.remarks || "—"],
@@ -1706,33 +1713,53 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
 
   const handlePrintTransfersPdf = async () => {
     try {
+      const queryParams = {
+        status: statusFilter || undefined,
+        search: searchText.trim() || undefined,
+      }
+      if (effectiveBranchId) {
+        if (directionFilter === "OUT") queryParams.fromBranchId = effectiveBranchId
+        else if (directionFilter === "IN") queryParams.toBranchId = effectiveBranchId
+        else queryParams.branchId = effectiveBranchId
+      }
+
       let exportPage = 1
       let totalPages = 1
       const exportTransfers = []
 
       do {
         const response = await getStockTransfers({
-          branchId: selectedBranchId,
-          ...(searchText.trim() ? { search: searchText.trim() } : {}),
-          ...(statusFilter ? { status: statusFilter } : {}),
+          ...queryParams,
           page: exportPage,
-          limit: 100,
+          limit: 50,
         })
 
-        const pageItems = Array.isArray(response?.data) ? response.data : []
+        const result = response?.data || {}
+        const pageItems = Array.isArray(result.items) ? result.items : []
         exportTransfers.push(...pageItems)
-        totalPages = Math.max(1, Number(response?.pagination?.totalPages || 1))
+        totalPages = Math.max(1, Number(result.pagination?.totalPages || 1))
         exportPage += 1
-      } while (exportPage <= totalPages && exportPage <= 5)
+      } while (exportPage <= totalPages && exportPage <= 20)
+
+      const formatTransferStatusText = (value) =>
+        String(value || "—")
+          .toLowerCase()
+          .replaceAll("_", " ")
+          .replace(/\b\w/g, (letter) => letter.toUpperCase())
 
       const exportColumns = [
-        ["Transfer No", (row) => row.transferNumber || "—"],
+        ["Transfer No", (row) => row.transferCode || "—"],
         ["Date", (row) => formatDate(row.createdAt)],
-        ["Source Branch", (row) => row.sourceBranch?.name || "—"],
-        ["Destination Branch", (row) => row.targetBranch?.name || "—"],
-        ["Status", (row) => formatStatus(row.status)],
+        ["Source Branch", (row) => row.fromBranch?.name || "—"],
+        ["Destination Branch", (row) => row.toBranch?.name || "—"],
+        ["Status", (row) => formatTransferStatusText(row.status)],
         ["Total Units", (row) => (row.items || []).reduce((s, it) => s + Number(it.quantity || 0), 0)],
-        ["Total Value", (row) => `₱${(row.items || []).reduce((s, it) => s + (Number(it.quantity || 0) * Number(it.costPrice || 0)), 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+        ["Total Value", (row) => `₱${(row.items || []).reduce((s, it) => {
+          const lineTotal = it.transferAmount !== null && it.transferAmount !== undefined
+            ? Number(it.transferAmount)
+            : Number(it.quantity || 0) * Number(it.agreedTransferUnitPrice ?? it.proposedTransferUnitPrice ?? 0)
+          return s + (Number.isFinite(lineTotal) ? lineTotal : 0)
+        }, 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
         ["Requested By", (row) => row.requestedBy?.fullName || row.requestedBy?.username || "—"],
         ["Received By", (row) => row.receivedBy?.fullName || row.receivedBy?.username || "—"],
         ["Remarks", (row) => row.notes || row.remarks || "—"],
@@ -2500,7 +2527,7 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
                 {/* Step 1: Serials or Non-serialized Items Summary */}
                 {transferOutItems.length > 0 ? (
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                    <div className="flex justify-between items-center">
+                    <div className="flex flex-wrap justify-between items-center gap-x-2 gap-y-0.5">
                       <p className="text-[11px] font-bold text-slate-900 uppercase tracking-wider">
                         Step 1: Serial Number Assignment (Required before dispatch)
                       </p>
