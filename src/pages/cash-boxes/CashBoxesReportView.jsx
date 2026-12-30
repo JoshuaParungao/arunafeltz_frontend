@@ -228,43 +228,41 @@ export default function CashBoxesReportView({
     loadReportData()
   }, [loadReportData])
 
-  // Date Range Bounds calculation
+  // Date Range Bounds calculation (using local calendar boundaries so UTC+8 never shifts dates)
   const dateRangeBounds = useMemo(() => {
     const now = new Date()
-    const todayStr = now.toISOString().slice(0, 10)
+    const startOfDay = (dt) =>
+      new Date(dt.getFullYear(), dt.getMonth(), dt.getDate(), 0, 0, 0, 0).toISOString()
+    const endOfDay = (dt) =>
+      new Date(dt.getFullYear(), dt.getMonth(), dt.getDate(), 23, 59, 59, 999).toISOString()
 
     if (timeframe === "TODAY") {
-      return { start: `${todayStr}T00:00:00.000Z`, end: `${todayStr}T23:59:59.999Z` }
+      return { start: startOfDay(now), end: endOfDay(now) }
     }
     if (timeframe === "YESTERDAY") {
-      const y = new Date(now)
-      y.setDate(y.getDate() - 1)
-      const yStr = y.toISOString().slice(0, 10)
-      return { start: `${yStr}T00:00:00.000Z`, end: `${yStr}T23:59:59.999Z` }
+      const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+      return { start: startOfDay(y), end: endOfDay(y) }
     }
     if (timeframe === "THIS_WEEK") {
-      const d = new Date(now)
-      const day = d.getDay()
-      const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-      const monday = new Date(d.setDate(diff))
-      const monStr = monday.toISOString().slice(0, 10)
-      return { start: `${monStr}T00:00:00.000Z`, end: `${todayStr}T23:59:59.999Z` }
+      const day = now.getDay()
+      const diff = now.getDate() - day + (day === 0 ? -6 : 1)
+      const monday = new Date(now.getFullYear(), now.getMonth(), diff)
+      return { start: startOfDay(monday), end: endOfDay(now) }
     }
     if (timeframe === "THIS_MONTH") {
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1)
-      const firstStr = firstDay.toISOString().slice(0, 10)
-      return { start: `${firstStr}T00:00:00.000Z`, end: `${todayStr}T23:59:59.999Z` }
+      return { start: startOfDay(firstDay), end: endOfDay(now) }
     }
     if (timeframe === "LAST_30_DAYS") {
-      const past = new Date(now)
-      past.setDate(past.getDate() - 30)
-      const pastStr = past.toISOString().slice(0, 10)
-      return { start: `${pastStr}T00:00:00.000Z`, end: `${todayStr}T23:59:59.999Z` }
+      const past = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)
+      return { start: startOfDay(past), end: endOfDay(now) }
     }
     if (timeframe === "CUSTOM" && dateFrom) {
-      const start = `${dateFrom}T00:00:00.000Z`
-      const end = dateTo ? `${dateTo}T23:59:59.999Z` : `${todayStr}T23:59:59.999Z`
-      return { start, end }
+      const start = new Date(`${dateFrom}T00:00:00`)
+      const end = dateTo ? new Date(`${dateTo}T23:59:59.999`) : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+      if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+        return { start: start.toISOString(), end: end.toISOString() }
+      }
     }
     return null
   }, [timeframe, dateFrom, dateTo])

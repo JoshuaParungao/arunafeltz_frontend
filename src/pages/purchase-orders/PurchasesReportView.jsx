@@ -105,7 +105,13 @@ export default function PurchasesReportView({
     }
 
     const now = new Date()
-    const todayStr = now.toISOString().slice(0, 10)
+    const fmt = (dt) => {
+      const y = dt.getFullYear()
+      const m = String(dt.getMonth() + 1).padStart(2, "0")
+      const d = String(dt.getDate()).padStart(2, "0")
+      return `${y}-${m}-${d}`
+    }
+    const todayStr = fmt(now)
 
     if (timeframe === "TODAY") {
       return { from: todayStr, to: todayStr }
@@ -114,7 +120,7 @@ export default function PurchasesReportView({
     if (timeframe === "YESTERDAY") {
       const y = new Date(now)
       y.setDate(y.getDate() - 1)
-      const yStr = y.toISOString().slice(0, 10)
+      const yStr = fmt(y)
       return { from: yStr, to: yStr }
     }
 
@@ -122,30 +128,30 @@ export default function PurchasesReportView({
       const d = new Date(now)
       const day = d.getDay()
       const diff = d.getDate() - day + (day === 0 ? -6 : 1) // Monday
-      const monday = new Date(d.setDate(diff))
-      return { from: monday.toISOString().slice(0, 10), to: todayStr }
+      const monday = new Date(d.getFullYear(), d.getMonth(), diff)
+      return { from: fmt(monday), to: todayStr }
     }
 
     if (timeframe === "THIS_MONTH") {
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1)
-      return { from: firstDay.toISOString().slice(0, 10), to: todayStr }
+      return { from: fmt(firstDay), to: todayStr }
     }
 
     if (timeframe === "QUARTER") {
       const start = new Date(now)
       start.setDate(start.getDate() - 89)
-      return { from: start.toISOString().slice(0, 10), to: todayStr }
+      return { from: fmt(start), to: todayStr }
     }
 
     if (timeframe === "SIX_MONTHS") {
       const start = new Date(now)
       start.setDate(start.getDate() - 179)
-      return { from: start.toISOString().slice(0, 10), to: todayStr }
+      return { from: fmt(start), to: todayStr }
     }
 
     if (timeframe === "THIS_YEAR") {
       const firstDay = new Date(now.getFullYear(), 0, 1)
-      return { from: firstDay.toISOString().slice(0, 10), to: todayStr }
+      return { from: fmt(firstDay), to: todayStr }
     }
 
     return { from: "", to: "" }
