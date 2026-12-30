@@ -69,6 +69,7 @@ import {
   createSale,
   getSaleById,
   getSales,
+  getSalesMetrics,
   swapSaleSerial,
 } from "../../features/sales/sales.api"
 import { getPurchaseOrders } from "../../features/purchase-orders/purchaseOrders.api"
@@ -4240,6 +4241,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
 
   const [sales, setSales] = useState([])
   const [salesMeta, setSalesMeta] = useState(null)
+  const [serverSalesMetrics, setServerSalesMetrics] = useState(null)
   const [salesPage, setSalesPage] = useState(1)
   const [salesSearch, setSalesSearch] = useState("")
   const [salesStatus, setSalesStatus] = useState("")
@@ -4248,6 +4250,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
   const [isLoadingSales, setIsLoadingSales] = useState(false)
   const [salesMessage, setSalesMessage] = useState("")
   const salesRequestIdRef = useRef(0)
+  const metricsRequestIdRef = useRef(0)
 
   const handleTogglePriceTier = (tier) => {
     setSelectedPriceTiers((prev) => {
@@ -4834,6 +4837,136 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       if (requestId === salesRequestIdRef.current) setIsLoadingSales(false)
     }
   }, [branchId, paymentStatus, selectedPriceTiers, salesSearch, salesStatus, dateFilterPeriod, customDateFrom, customDateTo])
+
+  const loadServerSalesMetrics = useCallback(async () => {
+    if (!branchId && user?.role !== USER_ROLES.SUPER_OWNER) {
+      setServerSalesMetrics(null)
+      return
+    }
+    const requestId = ++metricsRequestIdRef.current
+    try {
+      let queryStartDate
+      let queryEndDate
+      const now = new Date()
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0)
+      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+
+      if (dateFilterPeriod === "TODAY") {
+        queryStartDate = startOfToday.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "YESTERDAY") {
+        const startOfYesterday = new Date(startOfToday)
+        startOfYesterday.setDate(startOfYesterday.getDate() - 1)
+        const endOfYesterday = new Date(endOfToday)
+        endOfYesterday.setDate(endOfYesterday.getDate() - 1)
+        queryStartDate = startOfYesterday.toISOString()
+        queryEndDate = endOfYesterday.toISOString()
+      } else if (dateFilterPeriod === "THIS_WEEK") {
+        const startOfWeek = new Date(startOfToday)
+        startOfWeek.setDate(startOfWeek.getDate() - 6)
+        queryStartDate = startOfWeek.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "THIS_MONTH") {
+        const startOfMonth = new Date(startOfToday)
+        startOfMonth.setDate(startOfMonth.getDate() - 29)
+        queryStartDate = startOfMonth.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "QUARTER") {
+        const startOfQuarter = new Date(startOfToday)
+        startOfQuarter.setDate(startOfQuarter.getDate() - 89)
+        queryStartDate = startOfQuarter.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "SIX_MONTHS") {
+        const startOfSixMonths = new Date(startOfToday)
+        startOfSixMonths.setDate(startOfSixMonths.getDate() - 179)
+        queryStartDate = startOfSixMonths.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "THIS_YEAR") {
+        const startOfYear = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0)
+        queryStartDate = startOfYear.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "CUSTOM") {
+        if (customDateFrom) {
+          const from = new Date(customDateFrom + "T00:00:00")
+          if (!Number.isNaN(from.getTime())) queryStartDate = from.toISOString()
+        }
+        if (customDateTo) {
+          const to = new Date(customDateTo + "T23:59:59.999")
+          if (!Number.isNaN(to.getTime())) queryEndDate = to.toISOString()
+        }
+      }
+
+      const categories = salesCategory.allSales
+        ? "all"
+        : [
+            salesCategory.items ? "items" : null,
+            salesCategory.parts ? "parts" : null,
+            salesCategory.services ? "services" : null,
+          ]
+            .filter(Boolean)
+            .join(",") || "all"
+
+      const paymentMethods = paymentMethodFilter.allMethods
+        ? "all"
+        : [
+            paymentMethodFilter.ar ? "ar" : null,
+            paymentMethodFilter.cash ? "cash" : null,
+            paymentMethodFilter.online ? "online" : null,
+            paymentMethodFilter.cheque ? "cheque" : null,
+          ]
+            .filter(Boolean)
+            .join(",") || "all"
+
+      const response = await getSalesMetrics({
+        ...(branchId ? { branchId } : {}),
+        ...(salesSearch.trim() ? { search: salesSearch.trim() } : {}),
+        ...(salesStatus ? { status: salesStatus } : {}),
+        ...(paymentStatus ? { paymentStatus } : {}),
+        ...(selectedPriceTiers.length > 0 ? { priceTier: selectedPriceTiers.join(",") } : {}),
+        ...(queryStartDate ? { startDate: queryStartDate } : {}),
+        ...(queryEndDate ? { endDate: queryEndDate } : {}),
+        includeMarkup: totalComputation.markup,
+        includeInterest: totalComputation.interest,
+        categories,
+        paymentMethods,
+      })
+
+      if (requestId !== metricsRequestIdRef.current) return
+      if (response?.data?.isServerAggregated) {
+        setServerSalesMetrics(response.data)
+      } else {
+        setServerSalesMetrics(null)
+      }
+    } catch {
+      if (requestId === metricsRequestIdRef.current) {
+        setServerSalesMetrics(null)
+      }
+    }
+  }, [
+    branchId,
+    user?.role,
+    dateFilterPeriod,
+    customDateFrom,
+    customDateTo,
+    salesSearch,
+    salesStatus,
+    paymentStatus,
+    selectedPriceTiers,
+    salesCategory,
+    paymentMethodFilter,
+    totalComputation,
+  ])
+
+  useEffect(() => {
+    setServerSalesMetrics(null)
+    const timer = window.setTimeout(() => {
+      loadServerSalesMetrics()
+    }, 150)
+    return () => {
+      window.clearTimeout(timer)
+      metricsRequestIdRef.current += 1
+    }
+  }, [loadServerSalesMetrics])
 
   const filteredTierSummary = useMemo(() => {
     let tierUnits = 0
@@ -7649,7 +7782,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
     })
   }, [sales, dateFilterPeriod, customDateFrom, customDateTo])
 
-  const detailedMetrics = useMemo(() => {
+  const clientDetailedMetrics = useMemo(() => {
     let totalTransactions = 0
     let completedCount = 0
     let refundedCount = 0
@@ -8025,6 +8158,23 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       topSalesPerson,
     }
   }, [filteredSalesByDate, salesCategory, paymentMethodFilter, totalComputation, selectedPriceTiers])
+
+  const detailedMetrics = useMemo(() => {
+    if (serverSalesMetrics?.isServerAggregated) {
+      return {
+        ...clientDetailedMetrics,
+        ...serverSalesMetrics,
+        itemsCost: serverSalesMetrics.itemsCost ?? 0,
+        partsCost: serverSalesMetrics.partsCost ?? 0,
+        totalCost: serverSalesMetrics.totalCost ?? 0,
+        itemsProfit: serverSalesMetrics.itemsProfit ?? 0,
+        partsProfit: serverSalesMetrics.partsProfit ?? 0,
+        estimatedProfit: serverSalesMetrics.estimatedProfit ?? 0,
+        overallGrossProfit: serverSalesMetrics.overallGrossProfit ?? 0,
+      }
+    }
+    return clientDetailedMetrics
+  }, [serverSalesMetrics, clientDetailedMetrics])
 
   const displayedSales = useMemo(() => {
     return filteredSalesByDate.filter((sale) => {
@@ -11255,7 +11405,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
             <div className="mx-3 mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
               <AlertCircle size={14} className="shrink-0 text-amber-600" />
               <span>
-                Showing first {salesMeta.loadedTotal?.toLocaleString("en-PH")} of {salesMeta.total?.toLocaleString("en-PH")} receipts. Select a shorter date range for complete totals.
+                Showing first {salesMeta.loadedTotal?.toLocaleString("en-PH")} of {salesMeta.total?.toLocaleString("en-PH")} receipts in the table.{serverSalesMetrics?.isServerAggregated ? " KPI summary totals above are computed server-side across all matching receipts." : " Select a shorter date range for complete totals."}
               </span>
             </div>
           ) : null

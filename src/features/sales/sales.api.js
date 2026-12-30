@@ -5,6 +5,11 @@ export async function getSales(params = {}) {
   return response.data
 }
 
+export async function getSalesMetrics(params = {}) {
+  const response = await apiClient.get("/sales/metrics", { params })
+  return response.data
+}
+
 export async function getSaleById(id) {
   const response = await apiClient.get(`/sales/${id}`)
   return response.data
