@@ -517,12 +517,24 @@ function Topbar({
             <span className="whitespace-nowrap">{branchCode}</span>
           </button>
 
+          {user?.isDemoReadOnly ? (
+            <span
+              className="hidden items-center gap-1.5 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-black uppercase tracking-wider text-amber-900 shadow-card sm:inline-flex"
+              title="View-only demo mode — changes are disabled"
+            >
+              <Eye size={13} className="text-amber-600" />
+              <span>Demo · View Only</span>
+            </span>
+          ) : null}
+
           {/* Clickable Profile Widget */}
           <button
             type="button"
-            onClick={openProfileModal}
-            title="Click to edit your profile name"
-            className="hidden min-w-0 items-center gap-2 rounded-2xl border border-[var(--color-border)] bg-white px-3 py-1.5 shadow-card xl:flex hover:border-[var(--color-maroon)] hover:bg-slate-50 transition cursor-pointer text-left"
+            onClick={user?.isDemoReadOnly ? undefined : openProfileModal}
+            title={user?.isDemoReadOnly ? "Demo account (view-only)" : "Click to edit your profile name"}
+            className={`hidden min-w-0 items-center gap-2 rounded-2xl border border-[var(--color-border)] bg-white px-3 py-1.5 shadow-card xl:flex text-left ${
+              user?.isDemoReadOnly ? "cursor-default" : "hover:border-[var(--color-maroon)] hover:bg-slate-50 transition cursor-pointer"
+            }`}
           >
             <div className="grid size-7 place-items-center rounded-xl bg-red-100 text-[var(--color-maroon)]">
               <User size={15} />
@@ -532,7 +544,9 @@ function Topbar({
                 <p className="max-w-44 truncate text-xs font-bold text-[var(--color-text-strong)]">
                   {[user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.fullName || user?.username || "User"}
                 </p>
-                <Edit3 size={11} className="text-slate-400 hover:text-[var(--color-maroon)]" />
+                {!user?.isDemoReadOnly ? (
+                  <Edit3 size={11} className="text-slate-400 hover:text-[var(--color-maroon)]" />
+                ) : null}
               </div>
             </div>
           </button>
