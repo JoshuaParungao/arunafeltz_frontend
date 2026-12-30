@@ -39,6 +39,7 @@ import {
   formatSubcategoryName,
 } from "../../utils/attributeFilter"
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 
 function peso(val) {
@@ -145,62 +146,64 @@ export default function InventoryReportView({
     setIsLoading(true)
     setFetchError("")
     try {
-      // 4A. Fetch Inventory Overview (Items)
-      let allItems = []
-      let itemPage = 1
-      let itemTotalPages = 1
-      do {
-        const response = await getInventoryOverviewApi({
-          ...(branchId ? { branchId } : {}),
-          page: itemPage,
-          limit: 100,
-        })
-        const result = response?.data || {}
-        const list = Array.isArray(result.data) ? result.data : []
-        allItems = allItems.concat(list)
-        itemTotalPages = Math.max(1, Number(result.pagination?.totalPages || 1))
-        itemPage += 1
-      } while (itemPage <= itemTotalPages && itemPage <= 50)
-      setRawItems(allItems)
+      const [itemsResult, serialsResult, movementsResult] = await Promise.all([
+        fetchAllPages(
+          (page, limit) =>
+            getInventoryOverviewApi({
+              ...(branchId ? { branchId } : {}),
+              page,
+              limit,
+            }),
+          {
+            pageSize: 100,
+            maxPages: 200,
+            concurrency: 4,
+            getItems: (res) => (Array.isArray(res?.data?.data) ? res.data.data : []),
+          }
+        ),
+        fetchAllPages(
+          (page, limit) =>
+            getInventorySerialsApi({
+              ...(branchId ? { branchId } : {}),
+              page,
+              limit,
+            }),
+          {
+            pageSize: 100,
+            maxPages: 200,
+            concurrency: 4,
+            getItems: (res) => {
+              const serialResult = res?.data || {}
+              if (Array.isArray(serialResult.data)) return serialResult.data
+              if (Array.isArray(res?.data)) return res.data
+              return []
+            },
+          }
+        ),
+        fetchAllPages(
+          (page, limit) =>
+            getInventoryMovementsApi({
+              ...(branchId ? { branchId } : {}),
+              page,
+              limit,
+            }),
+          {
+            pageSize: 100,
+            maxPages: 100,
+            concurrency: 4,
+            getItems: (res) => {
+              const movementResult = res?.data || {}
+              if (Array.isArray(movementResult.data)) return movementResult.data
+              if (Array.isArray(res?.data)) return res.data
+              return []
+            },
+          }
+        ),
+      ])
 
-      // 4B. Fetch Serials
-      let allSerials = []
-      let serialPage = 1
-      let serialTotalPages = 1
-      do {
-        const response = await getInventorySerialsApi({
-          ...(branchId ? { branchId } : {}),
-          page: serialPage,
-          limit: 100,
-        })
-        const serialResult = response?.data || {}
-        const list = Array.isArray(serialResult.data)
-          ? serialResult.data
-          : Array.isArray(response?.data)
-            ? response.data
-            : []
-        allSerials = allSerials.concat(list)
-        serialTotalPages = Math.max(
-          1,
-          Number(serialResult.pagination?.totalPages || response?.pagination?.totalPages || 1)
-        )
-        serialPage += 1
-      } while (serialPage <= serialTotalPages && serialPage <= 50)
-      setRawSerials(allSerials)
-
-      // 4C. Fetch Recent Movements
-      const movementResponse = await getInventoryMovementsApi({
-        ...(branchId ? { branchId } : {}),
-        page: 1,
-        limit: 100,
-      })
-      const movementResult = movementResponse?.data || {}
-      const movementList = Array.isArray(movementResult.data)
-        ? movementResult.data
-        : Array.isArray(movementResponse?.data)
-          ? movementResponse.data
-          : []
-      setRawMovements(movementList)
+      setRawItems(itemsResult.items)
+      setRawSerials(serialsResult.items)
+      setRawMovements(movementsResult.items)
     } catch (err) {
       console.error("Failed to load inventory report data:", err)
       setFetchError(err?.message || "Failed to load inventory reports.")

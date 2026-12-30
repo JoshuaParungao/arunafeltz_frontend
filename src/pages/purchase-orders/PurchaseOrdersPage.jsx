@@ -20,6 +20,7 @@ import {
   printReport,
 } from "../../utils/businessDocumentExport"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 const EMPTY_LINE = { itemId: "", description: "", quantity: "1", unitCost: "0", discountAmount: "0", batchCode: "" }
 
 function apiError(error, fallback) {
@@ -1117,28 +1118,21 @@ export default function PurchaseOrdersPage({ selectedBranch, user, onNavigate })
         ...(status ? { status } : {}),
       }
 
-      const exportOrders = []
-      let exportPage = 1
-      let totalPages = 1
-
-      do {
-        const response = await getPurchaseOrders({ ...queryParams, page: exportPage, limit: 50 })
-        const pageItems = Array.isArray(response?.data?.items) ? response.data.items : []
-        exportOrders.push(...pageItems)
-        totalPages = Math.max(1, Number(response?.data?.pagination?.totalPages || 1))
-        exportPage += 1
-      } while (exportPage <= totalPages)
+      const { items: exportOrders } = await fetchAllPages(
+        (page, limit) => getPurchaseOrders({ ...queryParams, page, limit }),
+        { pageSize: 100, maxPages: 200, concurrency: 4 }
+      )
 
       const exportColumns = [
-        ["PO Number", (row) => row.poNumber || "—"],
+        ["PO Number", (row) => row.poCode || row.poNumber || "—"],
         ["Date", (row) => row.orderDate ? dateOnly(row.orderDate) : dateOnly(row.createdAt)],
-        ["Supplier", (row) => row.supplier?.name || "—"],
+        ["Supplier", (row) => row.supplierNameSnapshot || row.supplier?.name || "—"],
         ["Status", (row) => formatStatus(row.status)],
         ["Items Count", (row) => (row.items || []).length],
         ["Subtotal", (row) => Number(row.subtotal || 0)],
         ["Total Discount", (row) => Number(row.totalDiscount || 0)],
-        ["Grand Total", (row) => Number(row.totalAmount || 0)],
-        ["Created By", (row) => row.createdByUser?.fullName || row.createdByUser?.username || "—"],
+        ["Grand Total", (row) => Number(row.grandTotal ?? row.totalAmount ?? 0)],
+        ["Created By", (row) => row.createdBy?.fullName || row.createdBy?.username || row.createdByUser?.fullName || row.createdByUser?.username || "—"],
         ["Notes", (row) => row.notes || "—"],
       ]
 
@@ -1155,7 +1149,7 @@ export default function PurchaseOrdersPage({ selectedBranch, user, onNavigate })
         ],
         totals: [
           ["Total POs Exported", exportOrders.length],
-          ["Combined PO Total Value", exportOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0)],
+          ["Combined PO Total Value", exportOrders.reduce((s, o) => s + Number(o.grandTotal ?? o.totalAmount ?? 0), 0)],
         ],
       })
     } catch (error) {
@@ -1165,35 +1159,28 @@ export default function PurchaseOrdersPage({ selectedBranch, user, onNavigate })
 
   const handlePrintOrdersPdf = async () => {
     try {
-      let exportPage = 1
-      let totalPages = 1
-      const exportOrders = []
-
-      do {
-        const response = await getPurchaseOrders({
-          branchId: selectedBranchId,
-          ...(search.trim() ? { search: search.trim() } : {}),
-          ...(status ? { status } : {}),
-          page: exportPage,
-          limit: 100,
-        })
-
-        const pageItems = Array.isArray(response?.data?.items) ? response.data.items : []
-        exportOrders.push(...pageItems)
-        totalPages = Math.max(1, Number(response?.data?.pagination?.totalPages || 1))
-        exportPage += 1
-      } while (exportPage <= totalPages && exportPage <= 5)
+      const { items: exportOrders } = await fetchAllPages(
+        (page, limit) =>
+          getPurchaseOrders({
+            ...(branchId ? { branchId } : {}),
+            ...(search.trim() ? { search: search.trim() } : {}),
+            ...(status ? { status } : {}),
+            page,
+            limit,
+          }),
+        { pageSize: 100, maxPages: 200, concurrency: 4 }
+      )
 
       const exportColumns = [
-        ["PO Number", (row) => row.poNumber || "—"],
+        ["PO Number", (row) => row.poCode || row.poNumber || "—"],
         ["Date", (row) => row.orderDate ? dateOnly(row.orderDate) : dateOnly(row.createdAt)],
-        ["Supplier", (row) => row.supplier?.name || "—"],
+        ["Supplier", (row) => row.supplierNameSnapshot || row.supplier?.name || "—"],
         ["Status", (row) => formatStatus(row.status)],
         ["Items Count", (row) => (row.items || []).length],
         ["Subtotal", (row) => `₱${Number(row.subtotal || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
         ["Total Discount", (row) => `₱${Number(row.totalDiscount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
-        ["Grand Total", (row) => `₱${Number(row.totalAmount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
-        ["Created By", (row) => row.createdByUser?.fullName || row.createdByUser?.username || "—"],
+        ["Grand Total", (row) => `₱${Number(row.grandTotal ?? row.totalAmount ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+        ["Created By", (row) => row.createdBy?.fullName || row.createdBy?.username || row.createdByUser?.fullName || row.createdByUser?.username || "—"],
         ["Notes", (row) => row.notes || "—"],
       ]
 
@@ -1210,7 +1197,7 @@ export default function PurchaseOrdersPage({ selectedBranch, user, onNavigate })
         ],
         totals: [
           ["Total POs", String(exportOrders.length)],
-          ["Combined PO Total Value", `₱${exportOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+          ["Combined PO Total Value", `₱${exportOrders.reduce((s, o) => s + Number(o.grandTotal ?? o.totalAmount ?? 0), 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
         ],
       })
     } catch (error) {

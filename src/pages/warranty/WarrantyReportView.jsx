@@ -28,6 +28,7 @@ import {
 } from "lucide-react"
 
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 
 // --- Helper Date & Format Functions ---
@@ -80,6 +81,8 @@ const TIMEFRAME_OPTIONS = [
   { id: "YESTERDAY", label: "Yesterday" },
   { id: "THIS_WEEK", label: "This Week" },
   { id: "THIS_MONTH", label: "This Month" },
+  { id: "QUARTER", label: "3 Months" },
+  { id: "SIX_MONTHS", label: "6 Months" },
   { id: "THIS_YEAR", label: "This Year" },
   { id: "ALL", label: "All Time" },
   { id: "CUSTOM", label: "Custom Range" },
@@ -117,6 +120,22 @@ function getTimeframeRange(timeframe, customFrom, customTo) {
     dateTo = end.toISOString()
   } else if (timeframe === "THIS_MONTH") {
     const start = new Date(now.getFullYear(), now.getMonth(), 1)
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(now)
+    end.setHours(23, 59, 59, 999)
+    dateFrom = start.toISOString()
+    dateTo = end.toISOString()
+  } else if (timeframe === "QUARTER") {
+    const start = new Date(now)
+    start.setDate(start.getDate() - 89)
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(now)
+    end.setHours(23, 59, 59, 999)
+    dateFrom = start.toISOString()
+    dateTo = end.toISOString()
+  } else if (timeframe === "SIX_MONTHS") {
+    const start = new Date(now)
+    start.setDate(start.getDate() - 179)
     start.setHours(0, 0, 0, 0)
     const end = new Date(now)
     end.setHours(23, 59, 59, 999)
@@ -227,23 +246,22 @@ export default function WarrantyReportView({
     setFetchError("")
     try {
       const { dateFrom, dateTo } = getTimeframeRange(timeframe, customDateFrom, customDateTo)
-      let allRecords = []
-      let page = 1
-      let totalPages = 1
-
-      do {
-        const response = await getWarrantyClaimsApi({
-          ...(branchId ? { branchId } : {}),
-          ...(dateFrom ? { dateFrom } : {}),
-          ...(dateTo ? { dateTo } : {}),
-          page,
-          limit: 100,
-        })
-        const list = Array.isArray(response?.data) ? response.data : []
-        allRecords = allRecords.concat(list)
-        totalPages = Number(response?.meta?.totalPages || response?.meta?.total_pages || 1)
-        page += 1
-      } while (page <= totalPages && page <= 50)
+      const { items: allRecords } = await fetchAllPages(
+        (page, limit) =>
+          getWarrantyClaimsApi({
+            ...(branchId ? { branchId } : {}),
+            ...(dateFrom ? { dateFrom } : {}),
+            ...(dateTo ? { dateTo } : {}),
+            page,
+            limit,
+          }),
+        {
+          pageSize: 100,
+          maxPages: 200,
+          concurrency: 4,
+          getItems: (response) => (Array.isArray(response?.data) ? response.data : []),
+        }
+      )
 
       setRawClaims(allRecords)
     } catch (err) {

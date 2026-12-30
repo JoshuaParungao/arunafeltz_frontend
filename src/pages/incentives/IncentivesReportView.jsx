@@ -36,6 +36,7 @@ import {
 } from "../../features/incentives/incentives.api"
 import { getUsers } from "../../features/users/users.api"
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 
 const TYPES = [
@@ -187,6 +188,18 @@ export default function IncentivesReportView({
       const prior = new Date(y, m, d - 29)
       setDateFrom(fmt(prior))
       setDateTo(fmt(now))
+    } else if (timeframe === "QUARTER") {
+      const prior = new Date(y, m, d - 89)
+      setDateFrom(fmt(prior))
+      setDateTo(fmt(now))
+    } else if (timeframe === "SIX_MONTHS") {
+      const prior = new Date(y, m, d - 179)
+      setDateFrom(fmt(prior))
+      setDateTo(fmt(now))
+    } else if (timeframe === "THIS_YEAR") {
+      const firstDay = new Date(y, 0, 1)
+      setDateFrom(fmt(firstDay))
+      setDateTo(fmt(now))
     } else if (timeframe === "ALL") {
       setDateFrom("")
       setDateTo("")
@@ -228,20 +241,42 @@ export default function IncentivesReportView({
         ...(selectedStaffFilter !== "ALL" ? { staffId: selectedStaffFilter } : {}),
         ...(dateFrom ? { dateFrom } : {}),
         ...(dateTo ? { dateTo } : {}),
-        limit: 500,
       }
 
-      const [incentivesRes, cyclesRes, claimsRes] = await Promise.all([
-        getIncentives(params),
-        getIncentiveCycles({ ...(branchId ? { branchId } : {}), limit: 50 }),
-        getIncentiveClaims({ ...(branchId ? { branchId } : {}), limit: 100 }),
+      const [incentivesResult, cyclesResult, claimsResult] = await Promise.all([
+        fetchAllPages(
+          (p, limit) => getIncentives({ ...params, page: p, limit }),
+          {
+            pageSize: 100,
+            maxPages: 200,
+            concurrency: 4,
+            getItems: (res) => (Array.isArray(res?.data?.entries) ? res.data.entries : []),
+          }
+        ),
+        fetchAllPages(
+          (p, limit) => getIncentiveCycles({ ...(branchId ? { branchId } : {}), page: p, limit }),
+          {
+            pageSize: 100,
+            maxPages: 20,
+            concurrency: 4,
+            getItems: (res) => (Array.isArray(res?.data?.cycles) ? res.data.cycles : []),
+          }
+        ),
+        fetchAllPages(
+          (p, limit) => getIncentiveClaims({ ...(branchId ? { branchId } : {}), page: p, limit }),
+          {
+            pageSize: 100,
+            maxPages: 50,
+            concurrency: 4,
+            getItems: (res) => (Array.isArray(res?.data?.claims) ? res.data.claims : []),
+          }
+        ),
       ])
 
-      const incResult = incentivesRes?.data || {}
-      setEntries(Array.isArray(incResult.entries) ? incResult.entries : [])
-      setTotals(incResult.totals || {})
-      setCycles(cyclesRes?.data?.cycles || [])
-      setClaims(claimsRes?.data?.claims || [])
+      setEntries(incentivesResult.items)
+      setTotals(incentivesResult.firstResponse?.data?.totals || {})
+      setCycles(cyclesResult.items)
+      setClaims(claimsResult.items)
     } catch (err) {
       console.error("Could not load incentives report:", err)
       setEntries([])
@@ -781,6 +816,9 @@ export default function IncentivesReportView({
               { id: "THIS_WEEK", label: "This Week" },
               { id: "THIS_MONTH", label: "This Month" },
               { id: "LAST_30_DAYS", label: "Last 30 Days" },
+              { id: "QUARTER", label: "3 Months" },
+              { id: "SIX_MONTHS", label: "6 Months" },
+              { id: "THIS_YEAR", label: "1 Year" },
               { id: "ALL", label: "All Time" },
               { id: "CUSTOM", label: "Custom Range" },
             ].map((btn) => (

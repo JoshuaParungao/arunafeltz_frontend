@@ -41,6 +41,7 @@ import { getServiceJobs } from "../../features/service-jobs/serviceJobs.api"
 import { getUsers } from "../../features/users/users.api"
 import { getRoleLabel } from "../../constants/roles"
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 import CashBoxesReportView from "./CashBoxesReportView"
 
@@ -348,24 +349,45 @@ export default function CashBoxesPage({
   const loadDigitalChannels = useCallback(async () => {
     if (!branchId) return
     try {
-      const [salesRes, serviceRes] = await Promise.all([
-        getSales({
-          branchId,
-          ...(dateBounds.startDate ? { startDate: dateBounds.startDate } : {}),
-          ...(dateBounds.endDate ? { endDate: dateBounds.endDate } : {}),
-          limit: 100,
-        }),
-        getServiceJobs({
-          branchId,
-          ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
-          ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
-          limit: 100,
-        }),
+      const [salesResult, serviceResult] = await Promise.all([
+        fetchAllPages(
+          (page, limit) =>
+            getSales({
+              branchId,
+              ...(dateBounds.startDate ? { startDate: dateBounds.startDate } : {}),
+              ...(dateBounds.endDate ? { endDate: dateBounds.endDate } : {}),
+              page,
+              limit,
+            }),
+          {
+            pageSize: 100,
+            maxPages: 100,
+            concurrency: 4,
+            getItems: (res) => {
+              const list = res?.data?.sales || res?.data || []
+              return Array.isArray(list) ? list : []
+            },
+          }
+        ),
+        fetchAllPages(
+          (page, limit) =>
+            getServiceJobs({
+              branchId,
+              ...(dateBounds.startDate ? { dateFrom: dateBounds.startDate } : {}),
+              ...(dateBounds.endDate ? { dateTo: dateBounds.endDate } : {}),
+              page,
+              limit,
+            }),
+          {
+            pageSize: 100,
+            maxPages: 100,
+            concurrency: 4,
+            getItems: (res) => (Array.isArray(res?.data) ? res.data : []),
+          }
+        ),
       ])
-      const salesList = salesRes?.data?.sales || salesRes?.data || []
-      const serviceList = serviceRes?.data || []
-      setSalesRecords(Array.isArray(salesList) ? salesList : [])
-      setServiceRecords(Array.isArray(serviceList) ? serviceList : [])
+      setSalesRecords(salesResult.items)
+      setServiceRecords(serviceResult.items)
     } catch {
       // ignore
     }

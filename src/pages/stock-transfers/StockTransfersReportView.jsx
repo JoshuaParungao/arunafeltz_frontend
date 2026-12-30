@@ -37,6 +37,7 @@ import { getStockTransfers } from "../../features/stock-transfers/stockTransfers
 import { getReport } from "../../features/reports/reports.api"
 import { getBranches } from "../../features/branches/branches.api"
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 
 function money(value) {
@@ -166,6 +167,18 @@ export default function StockTransfersReportView({
       const prior = new Date(y, m, d - 29)
       setDateFrom(fmt(prior))
       setDateTo(fmt(now))
+    } else if (timeframe === "QUARTER") {
+      const prior = new Date(y, m, d - 89)
+      setDateFrom(fmt(prior))
+      setDateTo(fmt(now))
+    } else if (timeframe === "SIX_MONTHS") {
+      const prior = new Date(y, m, d - 179)
+      setDateFrom(fmt(prior))
+      setDateTo(fmt(now))
+    } else if (timeframe === "THIS_YEAR") {
+      const firstDay = new Date(y, 0, 1)
+      setDateFrom(fmt(firstDay))
+      setDateTo(fmt(now))
     } else if (timeframe === "ALL") {
       setDateFrom("")
       setDateTo("")
@@ -196,8 +209,6 @@ export default function StockTransfersReportView({
     setIsLoading(true)
     try {
       const queryParams = {
-        limit: 500,
-        page: 1,
         ...(statusFilter ? { status: statusFilter } : {}),
       }
 
@@ -218,13 +229,15 @@ export default function StockTransfersReportView({
         ...(statusFilter ? { status: statusFilter } : {}),
       }
 
-      const [transfersRes, reportRes] = await Promise.all([
-        getStockTransfers(queryParams),
+      const [transfersResult, reportRes] = await Promise.all([
+        fetchAllPages(
+          (p, limit) => getStockTransfers({ ...queryParams, page: p, limit }),
+          { pageSize: 100, maxPages: 200, concurrency: 4 }
+        ),
         getReport("transfers", reportParams).catch(() => null),
       ])
 
-      const transferList = transfersRes?.data?.items || transfersRes?.data || []
-      setTransfers(Array.isArray(transferList) ? transferList : [])
+      setTransfers(transfersResult.items)
 
       if (reportRes?.data?.report) {
         setReportSummary(reportRes.data.report)
@@ -845,6 +858,9 @@ export default function StockTransfersReportView({
               { id: "THIS_WEEK", label: "This Week" },
               { id: "THIS_MONTH", label: "This Month" },
               { id: "LAST_30_DAYS", label: "Last 30 Days" },
+              { id: "QUARTER", label: "3 Months" },
+              { id: "SIX_MONTHS", label: "6 Months" },
+              { id: "THIS_YEAR", label: "1 Year" },
               { id: "ALL", label: "All Time" },
               { id: "CUSTOM", label: "Custom Range" },
             ].map((btn) => (

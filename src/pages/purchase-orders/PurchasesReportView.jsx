@@ -33,6 +33,7 @@ import { getPurchaseOrders } from "../../features/purchase-orders/purchaseOrders
 import { getPurchaseReceivings } from "../../features/purchase-receivings/purchaseReceivings.api"
 import { getSuppliers } from "../../features/suppliers/suppliers.api"
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 
 function money(value) {
@@ -130,6 +131,18 @@ export default function PurchasesReportView({
       return { from: firstDay.toISOString().slice(0, 10), to: todayStr }
     }
 
+    if (timeframe === "QUARTER") {
+      const start = new Date(now)
+      start.setDate(start.getDate() - 89)
+      return { from: start.toISOString().slice(0, 10), to: todayStr }
+    }
+
+    if (timeframe === "SIX_MONTHS") {
+      const start = new Date(now)
+      start.setDate(start.getDate() - 179)
+      return { from: start.toISOString().slice(0, 10), to: todayStr }
+    }
+
     if (timeframe === "THIS_YEAR") {
       const firstDay = new Date(now.getFullYear(), 0, 1)
       return { from: firstDay.toISOString().slice(0, 10), to: todayStr }
@@ -168,45 +181,37 @@ export default function PurchasesReportView({
 
     try {
       const poParams = {
-        limit: 100,
         ...(branchId ? { branchId } : {}),
       }
       if (effectiveDates.from) poParams.dateFrom = effectiveDates.from
       if (effectiveDates.to) poParams.dateTo = effectiveDates.to
 
-      const allOrders = []
-      let poPage = 1
-      let poTotalPages = 1
-
-      do {
-        const poRes = await getPurchaseOrders({ ...poParams, page: poPage })
-        const items = poRes?.data?.items || []
-        allOrders.push(...items)
-        poTotalPages = Math.max(1, Number(poRes?.data?.pagination?.totalPages || 1))
-        poPage += 1
-      } while (poPage <= Math.min(poTotalPages, 10))
-
       const recParams = {
-        limit: 100,
         ...(branchId ? { branchId } : {}),
       }
       if (effectiveDates.from) recParams.dateFrom = effectiveDates.from
       if (effectiveDates.to) recParams.dateTo = effectiveDates.to
 
-      const allReceivings = []
-      let recPage = 1
-      let recTotalPages = 1
+      const [poResult, recResult] = await Promise.all([
+        fetchAllPages((page, limit) => getPurchaseOrders({ ...poParams, page, limit }), {
+          pageSize: 100,
+          maxPages: 200,
+          concurrency: 4,
+        }),
+        fetchAllPages((page, limit) => getPurchaseReceivings({ ...recParams, page, limit }), {
+          pageSize: 100,
+          maxPages: 200,
+          concurrency: 4,
+        }),
+      ])
 
-      do {
-        const recRes = await getPurchaseReceivings({ ...recParams, page: recPage })
-        const items = recRes?.data?.items || []
-        allReceivings.push(...items)
-        recTotalPages = Math.max(1, Number(recRes?.data?.pagination?.totalPages || 1))
-        recPage += 1
-      } while (recPage <= Math.min(recTotalPages, 10))
-
-      setPurchaseOrders(allOrders)
-      setPurchaseReceivings(allReceivings)
+      setPurchaseOrders(poResult.items)
+      setPurchaseReceivings(recResult.items)
+      if (poResult.truncated || recResult.truncated) {
+        setErrorMessage(
+          `Loaded first ${poResult.items.length.toLocaleString("en-PH")} POs and ${recResult.items.length.toLocaleString("en-PH")} receivings. Narrow your date range to inspect older records.`
+        )
+      }
     } catch (err) {
       console.error("Failed to load purchase reports data:", err)
       setErrorMessage(
@@ -833,6 +838,8 @@ export default function PurchasesReportView({
                 { id: "TODAY", label: "Today" },
                 { id: "THIS_WEEK", label: "This Week" },
                 { id: "THIS_MONTH", label: "This Month" },
+                { id: "QUARTER", label: "3 Months" },
+                { id: "SIX_MONTHS", label: "6 Months" },
                 { id: "THIS_YEAR", label: "This Year" },
                 { id: "ALL_TIME", label: "All Time" },
                 { id: "CUSTOM", label: "Custom" },

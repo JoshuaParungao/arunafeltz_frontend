@@ -40,6 +40,7 @@ import {
   getCashTransactions,
 } from "../../features/cash-boxes/cashBoxes.api"
 import { exportReportExcel, printReport } from "../../utils/businessDocumentExport"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
 
 const CASH_IN_TYPES = new Set([
@@ -160,21 +161,18 @@ export default function CashBoxesReportView({
 
       const fetchAllBoxTransactions = async (boxId, targetBox) => {
         try {
-          const res1 = await getCashTransactions(boxId, { limit: 100, page: 1 })
-          const list1 = res1?.data?.data || res1?.data || []
-          let allBoxTxns = Array.isArray(list1) ? list1 : []
-          const totalPages = res1?.data?.meta?.totalPages || 1
-          if (totalPages > 1) {
-            const extraPages = Math.min(totalPages, 5)
-            const remainingPages = await Promise.all(
-              Array.from({ length: extraPages - 1 }, (_, i) =>
-                getCashTransactions(boxId, { limit: 100, page: i + 2 })
-                  .then((r) => r?.data?.data || r?.data || [])
-                  .catch(() => [])
-              )
-            )
-            allBoxTxns = allBoxTxns.concat(remainingPages.flat())
-          }
+          const { items: allBoxTxns } = await fetchAllPages(
+            (page, limit) => getCashTransactions(boxId, { limit, page }),
+            {
+              pageSize: 100,
+              maxPages: 200,
+              concurrency: 4,
+              getItems: (r) => {
+                const list = r?.data?.data || r?.data || []
+                return Array.isArray(list) ? list : []
+              },
+            }
+          )
           return allBoxTxns.map((t) => ({ ...t, cashBox: t.cashBox || targetBox }))
         } catch {
           return []
@@ -191,33 +189,28 @@ export default function CashBoxesReportView({
         fetchedTxns = results.flat()
       }
 
-      // Fetch handovers safely with limit <= 100
+      // Fetch all handovers safely with limit <= 100
       let hoList = []
       try {
-        const hoRes1 = await getCashHandovers({
-          branchId,
-          ...(selectedBoxFilter !== "ALL" ? { cashBoxId: selectedBoxFilter } : {}),
-          limit: 100,
-          page: 1,
-        })
-        const list1 = Array.isArray(hoRes1?.data) ? hoRes1.data : hoRes1?.data?.data || []
-        hoList = Array.isArray(list1) ? list1 : []
-        const hoPages = hoRes1?.data?.meta?.totalPages || 1
-        if (hoPages > 1) {
-          const extraHo = await Promise.all(
-            Array.from({ length: Math.min(hoPages, 3) - 1 }, (_, i) =>
-              getCashHandovers({
-                branchId,
-                ...(selectedBoxFilter !== "ALL" ? { cashBoxId: selectedBoxFilter } : {}),
-                limit: 100,
-                page: i + 2,
-              })
-                .then((r) => (Array.isArray(r?.data) ? r.data : r?.data?.data || []))
-                .catch(() => [])
-            )
-          )
-          hoList = hoList.concat(extraHo.flat())
-        }
+        const { items } = await fetchAllPages(
+          (page, limit) =>
+            getCashHandovers({
+              branchId,
+              ...(selectedBoxFilter !== "ALL" ? { cashBoxId: selectedBoxFilter } : {}),
+              limit,
+              page,
+            }),
+          {
+            pageSize: 100,
+            maxPages: 100,
+            concurrency: 4,
+            getItems: (r) => {
+              const list = Array.isArray(r?.data) ? r.data : r?.data?.data || []
+              return Array.isArray(list) ? list : []
+            },
+          }
+        )
+        hoList = items
       } catch {
         hoList = []
       }
@@ -895,10 +888,10 @@ export default function CashBoxesReportView({
           ["Cash Box", selectedBoxFilter === "ALL" ? "All Cash Drawers" : boxes.find(b => b.id === selectedBoxFilter)?.name || selectedBoxFilter],
         ],
         totals: [
-          ["Total Cash Inflow", money(summaryMetrics.totalSalesInflow)],
-          ["Total Store Expenses", money(summaryMetrics.totalExpenses)],
-          ["Total Bank Deposits", money(summaryMetrics.totalBankDeposited)],
-          ["Net Cash Generated", money(summaryMetrics.netCashFlow)],
+          ["Total Cash Inflow", money(kpis.totalInflow)],
+          ["Total Store Expenses", money(kpis.totalExpenses)],
+          ["Total Bank Deposits", money(kpis.totalBankDeposits)],
+          ["Net Cash Generated", money(kpis.netCashFlow)],
         ],
       })
     } else if (activeTab === "EXPENSES") {
@@ -925,7 +918,7 @@ export default function CashBoxesReportView({
         ],
         totals: [
           ["Total Expense Vouchers", String(expenseCategoryBreakdown.visibleVouchers.length)],
-          ["Total Operating Expenses", money(summaryMetrics.totalExpenses)],
+          ["Total Operating Expenses", money(kpis.totalExpenses)],
         ],
       })
     } else if (activeTab === "CASHBOOK") {
@@ -951,9 +944,9 @@ export default function CashBoxesReportView({
           ["Total Transactions", String(sortedCashbookTransactions.length)],
         ],
         totals: [
-          ["Total Cash Inflows", money(summaryMetrics.totalSalesInflow)],
-          ["Total Cash Outflows", money(summaryMetrics.totalExpenses + summaryMetrics.totalBankDeposited)],
-          ["Net Flow", money(summaryMetrics.netCashFlow)],
+          ["Total Cash Inflows", money(kpis.totalInflow)],
+          ["Total Cash Outflows", money(kpis.totalExpenses + kpis.totalBankDeposits + kpis.totalHandoverOut)],
+          ["Net Flow", money(kpis.netCashFlow)],
         ],
       })
     } else {

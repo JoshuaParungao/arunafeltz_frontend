@@ -3667,6 +3667,8 @@ const DATE_FILTER_LABELS = {
   YESTERDAY: "Yesterday",
   THIS_WEEK: "1 Week",
   THIS_MONTH: "1 Month",
+  QUARTER: "3 Months",
+  SIX_MONTHS: "6 Months",
   THIS_YEAR: "1 Year",
   ALL: "All Time",
   CUSTOM: "Custom Range",
@@ -4719,6 +4721,16 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         startOfMonth.setDate(startOfMonth.getDate() - 29)
         queryStartDate = startOfMonth.toISOString()
         queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "QUARTER") {
+        const startOfQuarter = new Date(startOfToday)
+        startOfQuarter.setDate(startOfQuarter.getDate() - 89)
+        queryStartDate = startOfQuarter.toISOString()
+        queryEndDate = endOfToday.toISOString()
+      } else if (dateFilterPeriod === "SIX_MONTHS") {
+        const startOfSixMonths = new Date(startOfToday)
+        startOfSixMonths.setDate(startOfSixMonths.getDate() - 179)
+        queryStartDate = startOfSixMonths.toISOString()
+        queryEndDate = endOfToday.toISOString()
       } else if (dateFilterPeriod === "THIS_YEAR") {
         const startOfYear = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0)
         queryStartDate = startOfYear.toISOString()
@@ -4739,7 +4751,7 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
       }
 
       const SALES_FETCH_LIMIT = 100
-      const MAX_FETCH_PAGES = 50
+      const MAX_FETCH_PAGES = 200
       const FETCH_CONCURRENCY = 4
       const baseQuery = {
         branchId,
@@ -7602,6 +7614,16 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
         startOfMonth.setDate(startOfMonth.getDate() - 29)
         return date >= startOfMonth && date <= endOfToday
       }
+      if (dateFilterPeriod === "QUARTER") {
+        const startOfQuarter = new Date(startOfToday)
+        startOfQuarter.setDate(startOfQuarter.getDate() - 89)
+        return date >= startOfQuarter && date <= endOfToday
+      }
+      if (dateFilterPeriod === "SIX_MONTHS") {
+        const startOfSixMonths = new Date(startOfToday)
+        startOfSixMonths.setDate(startOfSixMonths.getDate() - 179)
+        return date >= startOfSixMonths && date <= endOfToday
+      }
       if (dateFilterPeriod === "THIS_YEAR") {
         const startOfYear = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0)
         return date >= startOfYear && date <= endOfToday
@@ -10151,6 +10173,8 @@ function PosSalesPage({ initialContext, onNavigate, selectedBranch, user }) {
                     ["YESTERDAY", "Yesterday"],
                     ["THIS_WEEK", "1 Week"],
                     ["THIS_MONTH", "1 Month"],
+                    ["QUARTER", "3 Months"],
+                    ["SIX_MONTHS", "6 Months"],
                     ["THIS_YEAR", "1 Year"],
                     ["ALL", "All"],
                     ["CUSTOM", "Custom Range"],

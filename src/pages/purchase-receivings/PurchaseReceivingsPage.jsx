@@ -33,6 +33,7 @@ import {
   printReport,
 } from "../../utils/businessDocumentExport"
 import ExportExcelButton from "../../components/common/ExportExcelButton"
+import { fetchAllPages } from "../../utils/fetchAllPages"
 const EMPTY_LINE = { itemId: "", purchaseOrderItemId: "", description: "", quantityReceived: "1", unitCost: "0", discountAmount: "0", batchCode: "", expiryDate: "", serialText: "" }
 
 function apiError(error, fallback) {
@@ -1085,29 +1086,22 @@ export default function PurchaseReceivingsPage({ initialContext, selectedBranch,
         ...(status ? { status } : {}),
       }
 
-      const exportReceivings = []
-      let exportPage = 1
-      let totalPages = 1
-
-      do {
-        const response = await getPurchaseReceivings({ ...queryParams, page: exportPage, limit: 50 })
-        const pageItems = Array.isArray(response?.data?.items) ? response.data.items : []
-        exportReceivings.push(...pageItems)
-        totalPages = Math.max(1, Number(response?.data?.pagination?.totalPages || 1))
-        exportPage += 1
-      } while (exportPage <= totalPages)
+      const { items: exportReceivings } = await fetchAllPages(
+        (page, limit) => getPurchaseReceivings({ ...queryParams, page, limit }),
+        { pageSize: 100, maxPages: 200, concurrency: 4 }
+      )
 
       const exportColumns = [
         ["Receiving Code", (row) => row.receivingCode || "—"],
         ["Date Received", (row) => row.receivingDate ? dateOnly(row.receivingDate) : dateOnly(row.createdAt)],
-        ["Supplier", (row) => row.supplier?.name || "—"],
-        ["Linked PO", (row) => row.purchaseOrder?.poNumber || "—"],
-        ["Invoice / DR No", (row) => row.supplierInvoiceNumber || "—"],
+        ["Supplier", (row) => row.supplierNameSnapshot || row.supplier?.name || "—"],
+        ["Linked PO", (row) => row.purchaseOrder?.poCode || row.purchaseOrder?.poNumber || "—"],
+        ["Invoice / DR No", (row) => row.supplierInvoiceNo || row.supplierDeliveryNo || row.referenceNo || "—"],
         ["Status", (row) => formatStatus(row.status)],
         ["Items Count", (row) => (row.items || []).length],
         ["Total Units", (row) => (row.items || []).reduce((s, it) => s + Number(it.quantityReceived || 0), 0)],
-        ["Total Amount", (row) => Number(row.totalAmount || 0)],
-        ["Received By", (row) => row.receivedByUser?.fullName || row.receivedByUser?.username || "—"],
+        ["Total Amount", (row) => Number(row.grandTotal ?? row.totalAmount ?? 0)],
+        ["Received By", (row) => row.postedBy?.fullName || row.postedBy?.username || row.createdBy?.fullName || row.createdBy?.username || "—"],
         ["Notes", (row) => row.notes || "—"],
       ]
 
@@ -1124,7 +1118,7 @@ export default function PurchaseReceivingsPage({ initialContext, selectedBranch,
         ],
         totals: [
           ["Total Deliveries Exported", exportReceivings.length],
-          ["Combined Delivery Value", exportReceivings.reduce((s, r) => s + Number(r.totalAmount || 0), 0)],
+          ["Combined Delivery Value", exportReceivings.reduce((s, r) => s + Number(r.grandTotal ?? r.totalAmount ?? 0), 0)],
         ],
       })
     } catch (error) {
@@ -1134,34 +1128,27 @@ export default function PurchaseReceivingsPage({ initialContext, selectedBranch,
 
   const handlePrintReceivingsPdf = async () => {
     try {
-      let exportPage = 1
-      let totalPages = 1
-      const exportReceivings = []
-
-      do {
-        const response = await getPurchaseReceivings({
-          branchId: selectedBranchId,
-          ...(search.trim() ? { search: search.trim() } : {}),
-          ...(status ? { status } : {}),
-          page: exportPage,
-          limit: 100,
-        })
-
-        const pageItems = Array.isArray(response?.data?.items) ? response.data.items : []
-        exportReceivings.push(...pageItems)
-        totalPages = Math.max(1, Number(response?.data?.pagination?.totalPages || 1))
-        exportPage += 1
-      } while (exportPage <= totalPages && exportPage <= 5)
+      const { items: exportReceivings } = await fetchAllPages(
+        (page, limit) =>
+          getPurchaseReceivings({
+            ...(branchId ? { branchId } : {}),
+            ...(search.trim() ? { search: search.trim() } : {}),
+            ...(status ? { status } : {}),
+            page,
+            limit,
+          }),
+        { pageSize: 100, maxPages: 200, concurrency: 4 }
+      )
 
       const exportColumns = [
         ["RR Number", (row) => row.receivingCode || "—"],
-        ["Date", (row) => row.receivedDate ? dateOnly(row.receivedDate) : dateOnly(row.createdAt)],
-        ["Supplier", (row) => row.supplier?.name || "—"],
-        ["Invoice / DR #", (row) => row.invoiceNumber || row.deliveryReceiptNumber || "—"],
-        ["PO Code", (row) => row.purchaseOrder?.poNumber || "—"],
+        ["Date", (row) => row.receivingDate ? dateOnly(row.receivingDate) : dateOnly(row.createdAt)],
+        ["Supplier", (row) => row.supplierNameSnapshot || row.supplier?.name || "—"],
+        ["Invoice / DR #", (row) => row.supplierInvoiceNo || row.supplierDeliveryNo || row.referenceNo || "—"],
+        ["PO Code", (row) => row.purchaseOrder?.poCode || row.purchaseOrder?.poNumber || "—"],
         ["Status", (row) => formatStatus(row.status)],
-        ["Total Amount", (row) => `₱${Number(row.totalAmount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
-        ["Received By", (row) => row.receivedByUser?.fullName || row.receivedByUser?.username || "—"],
+        ["Total Amount", (row) => `₱${Number(row.grandTotal ?? row.totalAmount ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+        ["Received By", (row) => row.postedBy?.fullName || row.postedBy?.username || row.createdBy?.fullName || row.createdBy?.username || "—"],
         ["Notes", (row) => row.notes || "—"],
       ]
 
@@ -1178,7 +1165,7 @@ export default function PurchaseReceivingsPage({ initialContext, selectedBranch,
         ],
         totals: [
           ["Total Deliveries", String(exportReceivings.length)],
-          ["Combined Delivery Value", `₱${exportReceivings.reduce((s, r) => s + Number(r.totalAmount || 0), 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+          ["Combined Delivery Value", `₱${exportReceivings.reduce((s, r) => s + Number(r.grandTotal ?? r.totalAmount ?? 0), 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
         ],
       })
     } catch (error) {
