@@ -2517,13 +2517,6 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
 
             <form onSubmit={handleConfirmTransferOut}>
               <div className="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
-                {transferOutError ? (
-                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] font-medium text-rose-800">
-                    <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600" />
-                    <span>{transferOutError}</span>
-                  </div>
-                ) : null}
-
                 {/* Step 1: Serials or Non-serialized Items Summary */}
                 {transferOutItems.length > 0 ? (
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
@@ -2875,6 +2868,13 @@ export default function StockTransfersPage({ initialContext, selectedBranch, use
                   />
                 </label>
               </div>
+
+              {transferOutError ? (
+                <div className="mx-5 mb-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] font-medium text-rose-800">
+                  <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600" />
+                  <span>{transferOutError}</span>
+                </div>
+              ) : null}
 
               <footer className="flex items-center justify-between border-t border-slate-200 bg-slate-50/75 px-5 py-3">
                 <button
